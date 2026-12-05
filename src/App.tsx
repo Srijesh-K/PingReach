@@ -23,7 +23,6 @@ import {
   Loader2,
   Paperclip,
   Phone,
-  Plus,
   RefreshCw,
   Reply,
   Save,
@@ -2241,7 +2240,7 @@ function WorkspaceApp() {
               {/* Message & Data Packet Composer Bar */}
               <form
                 onSubmit={handleSendText}
-                className="px-2.5 sm:px-5 py-2.5 sm:py-3 bg-[#F0F2F5] border-t border-neutral-200 flex items-end gap-1.5 sm:gap-2.5 shrink-0"
+                className="px-2.5 sm:px-5 py-2 sm:py-3 bg-[#F0F2F5] border-t border-neutral-200 flex items-end gap-2 sm:gap-2.5 shrink-0"
               >
                 {/* Hidden file input for all media and document types */}
                 <input
@@ -2252,13 +2251,14 @@ function WorkspaceApp() {
                   className="hidden"
                 />
 
-                {/* Attach Any File Button */}
+                {/* Desktop / Tablet Attach & Send Data Buttons */}
                 <button
                   type="button"
                   disabled={uploadingFile || sendingMessage}
                   onClick={() => fileInputRef.current?.click()}
                   title="Send any file (images, videos, audio, documents)"
-                  className="p-2.5 bg-white border border-neutral-300 hover:border-[#008069] text-neutral-600 hover:text-[#008069] rounded-lg transition-colors inline-flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-50"
+                  aria-label="Attach file"
+                  className="hidden sm:inline-flex p-2.5 bg-white border border-neutral-300 hover:border-[#008069] text-neutral-600 hover:text-[#008069] rounded-lg transition-colors items-center justify-center shrink-0 cursor-pointer disabled:opacity-50"
                 >
                   {uploadingFile ? (
                     <Loader2 className="w-4 h-4 animate-spin text-[#008069]" />
@@ -2271,34 +2271,64 @@ function WorkspaceApp() {
                   type="button"
                   onClick={() => setShowDataComposer(true)}
                   title="Send structured data packet or file"
-                  className="px-2.5 sm:px-3 py-2.5 bg-white border border-neutral-300 hover:border-[#008069] text-[#111B21] text-xs font-semibold rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="hidden sm:inline-flex px-3 py-2.5 bg-white border border-neutral-300 hover:border-[#008069] text-[#111B21] text-xs font-semibold rounded-lg transition-colors items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Database className="w-4 h-4 text-[#008069]" />
-                  <span className="hidden sm:inline">Send Data</span>
-                  <Plus className="w-3.5 h-3.5 sm:hidden" />
+                  <span>Send Data</span>
                 </button>
 
-                <textarea
-                  ref={chatInputRef}
-                  rows={1}
-                  maxLength={VALIDATION_RULES.MESSAGE_TEXT_MAX}
-                  value={draftText}
-                  onChange={(e) => setDraftText(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      if (draftText.trim()) {
-                        handleSendText(e);
+                {/* Input Pill (spacious on mobile with inline quick-action icons) */}
+                <div className="flex-1 min-w-0 bg-white border border-neutral-300 focus-within:border-[#008069] rounded-2xl sm:rounded-lg flex items-end px-2 sm:px-0 py-0.5 sm:py-0 gap-1">
+                  <textarea
+                    ref={chatInputRef}
+                    rows={1}
+                    maxLength={VALIDATION_RULES.MESSAGE_TEXT_MAX}
+                    value={draftText}
+                    onChange={(e) => setDraftText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        if (draftText.trim()) {
+                          handleSendText(e);
+                        }
                       }
-                    }
-                  }}
-                  placeholder={`Message ${activeGroup ? activeGroup.name : (activePartner?.displayName || 'Chat')}...`}
-                  className="flex-1 min-w-0 min-h-[40px] max-h-32 px-3 sm:px-4 py-2 text-sm leading-5 bg-white border border-neutral-300 rounded-lg resize-none focus:outline-none focus:border-[#008069] placeholder:truncate"
-                />
+                    }}
+                    placeholder={`Message ${activeGroup ? activeGroup.name : (activePartner?.displayName || 'Chat')}`}
+                    className="flex-1 min-w-0 min-h-[38px] sm:min-h-[40px] max-h-32 px-2 sm:px-4 py-2 text-sm leading-5 bg-transparent rounded-2xl sm:rounded-lg resize-none focus:outline-none placeholder:truncate"
+                  />
+
+                  {/* Mobile inline quick actions inside the input pill */}
+                  <div className="flex sm:hidden items-center gap-0.5 pb-1 pr-0.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setShowDataComposer(true)}
+                      title="Send structured data packet or file"
+                      aria-label="Send structured data"
+                      className="p-1.5 text-[#008069] hover:bg-neutral-100 rounded-full transition-colors cursor-pointer"
+                    >
+                      <Database className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={uploadingFile || sendingMessage}
+                      onClick={() => fileInputRef.current?.click()}
+                      title="Send any file (images, videos, audio, documents)"
+                      aria-label="Attach file"
+                      className="p-1.5 text-neutral-600 hover:text-[#008069] hover:bg-neutral-100 rounded-full transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      {uploadingFile ? (
+                        <Loader2 className="w-4 h-4 animate-spin text-[#008069]" />
+                      ) : (
+                        <Paperclip className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
 
                 <button
                   type="submit"
                   disabled={!draftText.trim() || sendingMessage}
+                  aria-label="Send message"
                   onMouseDown={(e) => {
                     // Prevent button click from taking focus away from textarea
                     e.preventDefault();
@@ -2310,10 +2340,10 @@ function WorkspaceApp() {
                       handleSendText();
                     }
                   }}
-                  className="px-3 sm:px-4 py-2.5 bg-[#008069] hover:bg-[#006D59] text-white text-xs font-semibold rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                  className="w-10 h-10 sm:w-auto sm:h-auto sm:px-4 sm:py-2.5 bg-[#008069] hover:bg-[#006D59] text-white text-xs font-semibold rounded-full sm:rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
                 >
                   <Send className="w-4 h-4" />
-                  <span>Send</span>
+                  <span className="hidden sm:inline">Send</span>
                 </button>
               </form>
             </>
