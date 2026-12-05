@@ -320,6 +320,7 @@ function WorkspaceApp() {
     };
   }, [contextMenu]);
 
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const chatInputRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -461,9 +462,14 @@ function WorkspaceApp() {
     }
   }, [activeChat, messages, activeGroup, groupMessages.length, profile?.uid]);
 
-  // Auto-scroll to newest message
+  // Auto-scroll to newest message inside the messages container (never scroll document/header)
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const container = messagesContainerRef.current;
+    if (!container) return;
+    container.scrollTo({
+      top: container.scrollHeight,
+      behavior: 'smooth',
+    });
   }, [messages.length, groupMessages.length, selectedChatId, selectedGroupId]);
 
   const filteredChats = useMemo(() => {
@@ -1073,7 +1079,7 @@ function WorkspaceApp() {
   }, 0);
 
   return (
-    <div className="h-screen w-screen overflow-hidden bg-[#EAE6DF] flex flex-col">
+    <div className="fixed inset-0 h-dvh w-full overflow-hidden bg-[#EAE6DF] flex flex-col">
       {/* Top Emerald Accent Strip (WhatsApp Web signature framing) */}
       <div className="h-3 bg-[#008069] shrink-0 hidden lg:block" />
 
@@ -1104,10 +1110,10 @@ function WorkspaceApp() {
         </div>
       )}
 
-      <div className="flex-1 w-full max-w-[1560px] mx-auto bg-white lg:border-x lg:border-neutral-200 flex overflow-hidden">
+      <div className="flex-1 min-h-0 w-full max-w-[1560px] mx-auto bg-white lg:border-x lg:border-neutral-200 flex overflow-hidden">
         {/* LEFT PANE: Conversations & Contacts Sidebar */}
         <aside
-          className={`w-full md:w-[370px] lg:w-[400px] shrink-0 border-r border-neutral-200 bg-white flex flex-col ${
+          className={`w-full md:w-[370px] lg:w-[400px] shrink-0 min-h-0 overflow-hidden border-r border-neutral-200 bg-white flex flex-col ${
             (activeChat || activeGroup) ? 'hidden md:flex' : 'flex'
           }`}
         >
@@ -1714,7 +1720,7 @@ function WorkspaceApp() {
 
         {/* RIGHT PANE: Active Conversation or Welcome Canvas */}
         <main
-          className={`flex-1 flex flex-col bg-[#EFEAE2] min-w-0 ${
+          className={`flex-1 flex flex-col bg-[#EFEAE2] min-w-0 min-h-0 overflow-hidden ${
             (activeChat || activeGroup) ? 'flex' : 'hidden md:flex'
           }`}
         >
@@ -1835,22 +1841,26 @@ function WorkspaceApp() {
             /* Active Chat or Group Window */
             <>
               {/* Active Header */}
-              <div className="px-4 sm:px-6 py-3 bg-[#F0F2F5] border-b border-neutral-200 flex items-center justify-between gap-4 shrink-0">
-                <div className="flex items-center gap-3 min-w-0">
+              <div className="sticky top-0 z-20 px-3 sm:px-6 py-2.5 sm:py-3 bg-[#F0F2F5] border-b border-neutral-200 flex items-center justify-between gap-2 sm:gap-4 shrink-0">
+                <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
                   <button
                     type="button"
                     onClick={() => {
                       setSelectedChatId(null);
                       setSelectedGroupId(null);
+                      setInChatSearchOpen(false);
+                      setInChatQuery('');
+                      setChatMenuOpen(false);
                     }}
                     aria-label="Back to conversations"
-                    className="md:hidden p-2 -ml-2 text-neutral-700 hover:bg-neutral-200 rounded-lg cursor-pointer"
+                    title="Back to conversations"
+                    className="md:hidden p-2 -ml-1.5 text-[#111B21] hover:bg-neutral-200 active:bg-neutral-300 rounded-lg cursor-pointer shrink-0 inline-flex items-center justify-center"
                   >
-                    <ArrowLeft className="w-4 h-4" />
+                    <ArrowLeft className="w-5 h-5" />
                   </button>
 
                   <div
-                    className="w-10 h-10 rounded-full text-white text-xs font-bold flex items-center justify-center shrink-0"
+                    className="w-9 h-9 sm:w-10 sm:h-10 rounded-full text-white text-xs font-bold flex items-center justify-center shrink-0"
                     style={{ backgroundColor: activeGroup ? (activeGroup.avatarColor || '#008069') : (activePartner?.avatarColor || '#008069') }}
                   >
                     {activeGroup
@@ -1862,7 +1872,7 @@ function WorkspaceApp() {
                     <h2 className="text-sm font-bold text-[#111B21] truncate">
                       {activeGroup ? activeGroup.name : activePartner?.displayName}
                     </h2>
-                    <p className="text-xs text-neutral-500 truncate">
+                    <p className="text-[11px] sm:text-xs text-neutral-500 truncate">
                       {activeGroup
                         ? `${activeGroup.memberIds.length} members · Group`
                         : `@${activePartner?.handle} · Direct Conversation`}
@@ -1870,7 +1880,7 @@ function WorkspaceApp() {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-0.5 sm:gap-1.5 shrink-0">
                   {/* WebRTC Voice & Video Call Buttons (Direct Conversation) */}
                   {activePartner && (
                     <>
@@ -2006,7 +2016,10 @@ function WorkspaceApp() {
               )}
 
               {/* Messages Stream */}
-              <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-6 space-y-3">
+              <div
+                ref={messagesContainerRef}
+                className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-8 py-6 space-y-3"
+              >
                 {visibleMessages.length === 0 ? (
                   <div className="max-w-md mx-auto my-12 p-5 rounded-xl bg-white/90 border border-neutral-200 text-center space-y-2">
                     <p className="text-xs font-semibold text-[#111B21]">
@@ -2228,7 +2241,7 @@ function WorkspaceApp() {
               {/* Message & Data Packet Composer Bar */}
               <form
                 onSubmit={handleSendText}
-                className="px-3 sm:px-5 py-3 bg-[#F0F2F5] border-t border-neutral-200 flex items-end gap-2.5 shrink-0"
+                className="px-2.5 sm:px-5 py-2.5 sm:py-3 bg-[#F0F2F5] border-t border-neutral-200 flex items-end gap-1.5 sm:gap-2.5 shrink-0"
               >
                 {/* Hidden file input for all media and document types */}
                 <input
@@ -2258,7 +2271,7 @@ function WorkspaceApp() {
                   type="button"
                   onClick={() => setShowDataComposer(true)}
                   title="Send structured data packet or file"
-                  className="px-3 py-2.5 bg-white border border-neutral-300 hover:border-[#008069] text-[#111B21] text-xs font-semibold rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="px-2.5 sm:px-3 py-2.5 bg-white border border-neutral-300 hover:border-[#008069] text-[#111B21] text-xs font-semibold rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Database className="w-4 h-4 text-[#008069]" />
                   <span className="hidden sm:inline">Send Data</span>
@@ -2280,7 +2293,7 @@ function WorkspaceApp() {
                     }
                   }}
                   placeholder={`Message ${activeGroup ? activeGroup.name : (activePartner?.displayName || 'Chat')}...`}
-                  className="flex-1 max-h-32 px-4 py-2.5 text-sm bg-white border border-neutral-300 rounded-lg resize-none focus:outline-none focus:border-[#008069]"
+                  className="flex-1 min-w-0 min-h-[40px] max-h-32 px-3 sm:px-4 py-2 text-sm leading-5 bg-white border border-neutral-300 rounded-lg resize-none focus:outline-none focus:border-[#008069] placeholder:truncate"
                 />
 
                 <button
@@ -2297,7 +2310,7 @@ function WorkspaceApp() {
                       handleSendText();
                     }
                   }}
-                  className="px-4 py-2.5 bg-[#008069] hover:bg-[#006D59] text-white text-xs font-semibold rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                  className="px-3 sm:px-4 py-2.5 bg-[#008069] hover:bg-[#006D59] text-white text-xs font-semibold rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
                 >
                   <Send className="w-4 h-4" />
                   <span>Send</span>
