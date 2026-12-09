@@ -499,7 +499,7 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     match /users/{userId}/blocked/{blockedUid} {
       allow get: if isVerified() &&
-        request.auth.uid == userId &&
+        (request.auth.uid == userId || request.auth.uid == blockedUid) &&
         isValidId(userId) &&
         isValidId(blockedUid);
 
