@@ -16,6 +16,7 @@ import {
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   AVATAR_PALETTE,
+  BlockedUserEntry,
   ChatMessage,
   ContactEntry,
   DataPacket,
@@ -406,6 +407,75 @@ export function subscribeToContacts(
     },
     (error) => {
       console.warn('subscribeToContacts error:', error);
+    }
+  );
+}
+
+export async function blockUser(params: {
+  ownerId: string;
+  target: {
+    uid: string;
+    handle: string;
+    displayName: string;
+    avatarColor: string;
+  };
+}): Promise<void> {
+  if (params.ownerId === params.target.uid) {
+    throw new Error('You cannot block yourself.');
+  }
+
+  const path = `users/${params.ownerId}/blocked/${params.target.uid}`;
+  const normalizedHandle = params.target.handle
+    .toLowerCase()
+    .replace(/[^a-z0-9_]/g, '_')
+    .slice(0, VALIDATION_RULES.HANDLE_MAX_LENGTH);
+  const safeHandle =
+    normalizedHandle.length >= VALIDATION_RULES.HANDLE_MIN_LENGTH
+      ? normalizedHandle
+      : `user_${params.target.uid.slice(0, 6).toLowerCase()}`;
+  const safeColor = VALIDATION_RULES.HEX_COLOR_PATTERN.test(params.target.avatarColor)
+    ? params.target.avatarColor
+    : '#008069';
+
+  try {
+    await setDoc(doc(db, 'users', params.ownerId, 'blocked', params.target.uid), {
+      ownerId: params.ownerId,
+      blockedUid: params.target.uid,
+      blockedHandle: safeHandle,
+      blockedName:
+        clampString(params.target.displayName, VALIDATION_RULES.DISPLAY_NAME_MAX) || 'User',
+      avatarColor: safeColor,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function unblockUser(ownerId: string, blockedUid: string): Promise<void> {
+  const path = `users/${ownerId}/blocked/${blockedUid}`;
+  try {
+    await deleteDoc(doc(db, 'users', ownerId, 'blocked', blockedUid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeToBlockedUsers(
+  ownerId: string,
+  onBlocked: (blocked: BlockedUserEntry[]) => void
+): () => void {
+  const q = query(collection(db, 'users', ownerId, 'blocked'), where('ownerId', '==', ownerId));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs.map((d) => d.data() as BlockedUserEntry);
+      list.sort((a, b) => a.blockedName.localeCompare(b.blockedName));
+      onBlocked(list);
+    },
+    (error) => {
+      console.warn('subscribeToBlockedUsers error:', error);
     }
   );
 }
