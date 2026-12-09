@@ -66,6 +66,7 @@ import {
   savePersonToContacts,
   sendChatMessage,
   sendGroupMessage,
+  subscribeToBlockedByUser,
   subscribeToBlockedUsers,
   subscribeToChatMessages,
   subscribeToContacts,
@@ -457,6 +458,21 @@ function WorkspaceApp() {
   }, [blockedUidSet]);
 
   const isActivePartnerBlocked = activePartner ? blockedUidSet.has(activePartner.uid) : false;
+  const [isBlockedByActivePartner, setIsBlockedByActivePartner] = useState(false);
+
+  // Listen in real time if the active chat partner has blocked the current user
+  useEffect(() => {
+    if (!profile?.uid || !activePartner?.uid || needsVerification) {
+      setIsBlockedByActivePartner(false);
+      return;
+    }
+
+    const unsub = subscribeToBlockedByUser(profile.uid, activePartner.uid, (blockedByPartner) => {
+      setIsBlockedByActivePartner(blockedByPartner);
+    });
+
+    return () => unsub();
+  }, [profile?.uid, activePartner?.uid, needsVerification]);
 
   // 4. Listen to WebRTC Call State & Incoming Calls
   useEffect(() => {
@@ -598,6 +614,10 @@ function WorkspaceApp() {
       showToast('Unblock this contact to send messages');
       return;
     }
+    if (activeChat && isBlockedByActivePartner) {
+      showToast(`You are blocked by ${activePartner?.displayName || 'this user'}`);
+      return;
+    }
 
     const textToSend = draftText;
     const replySnapshot = replyTo;
@@ -649,6 +669,10 @@ function WorkspaceApp() {
     e.target.value = '';
     if (activeChat && isActivePartnerBlocked) {
       showToast('Unblock this contact to share files');
+      return;
+    }
+    if (activeChat && isBlockedByActivePartner) {
+      showToast(`You are blocked by ${activePartner?.displayName || 'this user'}`);
       return;
     }
 
@@ -982,6 +1006,10 @@ function WorkspaceApp() {
       showToast(`Unblock ${activePartner.displayName} to place a call`);
       return;
     }
+    if (isBlockedByActivePartner) {
+      showToast(`You are blocked by ${activePartner.displayName}`);
+      return;
+    }
     try {
       await webrtcService.startCall({
         receiverId: activePartner.uid,
@@ -1007,11 +1035,12 @@ function WorkspaceApp() {
     setBlockingBusy(true);
     try {
       if (blockTarget.isBlocked) {
-        await unblockUser(profile.uid, blockTarget.uid);
+        await unblockUser(profile.uid, blockTarget.uid, profile);
         showToast(`Unblocked ${blockTarget.displayName}`);
       } else {
         await blockUser({
           ownerId: profile.uid,
+          me: profile,
           target: {
             uid: blockTarget.uid,
             handle: blockTarget.handle,
@@ -1034,7 +1063,7 @@ function WorkspaceApp() {
     if (!profile || blockingBusy) return;
     setBlockingBusy(true);
     try {
-      await unblockUser(profile.uid, blockedUid);
+      await unblockUser(profile.uid, blockedUid, profile);
       showToast(`Unblocked ${displayName}`);
     } catch (err) {
       console.error('Failed to unblock user:', err);
@@ -1872,9 +1901,17 @@ function WorkspaceApp() {
 
                         <div className="flex items-center justify-between gap-2 mt-0.5">
                           <p className="text-xs text-neutral-500 truncate">
-                            {chat.lastMessagePreview
-                              ? `${isLastFromMe ? 'You: ' : ''}${chat.lastMessagePreview}`
-                              : `Connected with @${partner.handle}`}
+                            {chat.lastMessagePreview === '[Blocked]'
+                              ? isLastFromMe
+                                ? 'You blocked this contact'
+                                : 'You are blocked by them'
+                              : chat.lastMessagePreview === '[Unblocked]'
+                                ? isLastFromMe
+                                  ? 'You unblocked this contact'
+                                  : 'You are unblocked by them'
+                                : chat.lastMessagePreview
+                                  ? `${isLastFromMe ? 'You: ' : ''}${chat.lastMessagePreview}`
+                                  : `Connected with @${partner.handle}`}
                           </p>
 
                           {partner.unreadCount > 0 && (
@@ -2069,13 +2106,20 @@ function WorkspaceApp() {
                           Blocked
                         </span>
                       )}
+                      {activePartner && !isActivePartnerBlocked && isBlockedByActivePartner && (
+                        <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-100 text-amber-800 uppercase tracking-wider shrink-0">
+                          Blocked You
+                        </span>
+                      )}
                     </div>
                     <p className="text-[11px] sm:text-xs text-neutral-500 truncate">
                       {activeGroup
                         ? `${activeGroup.memberIds.length} members · Group`
                         : isActivePartnerBlocked
                           ? `@${activePartner?.handle} · Blocked`
-                          : `@${activePartner?.handle} · Direct Conversation`}
+                          : isBlockedByActivePartner
+                            ? `@${activePartner?.handle} · You are blocked`
+                            : `@${activePartner?.handle} · Direct Conversation`}
                     </p>
                   </div>
                 </div>
@@ -2087,10 +2131,16 @@ function WorkspaceApp() {
                       <button
                         type="button"
                         onClick={() => handleStartCall('audio')}
-                        title={isActivePartnerBlocked ? 'Unblock to call' : 'Start Voice Call'}
+                        title={
+                          isActivePartnerBlocked
+                            ? 'Unblock to call'
+                            : isBlockedByActivePartner
+                              ? 'You are blocked by this user'
+                              : 'Start Voice Call'
+                        }
                         aria-label="Start Voice Call"
                         className={`p-2 rounded-lg transition-colors cursor-pointer ${
-                          isActivePartnerBlocked
+                          isActivePartnerBlocked || isBlockedByActivePartner
                             ? 'text-neutral-400 hover:bg-neutral-200/50'
                             : 'text-neutral-600 hover:text-[#008069] hover:bg-neutral-200/70'
                         }`}
@@ -2100,10 +2150,16 @@ function WorkspaceApp() {
                       <button
                         type="button"
                         onClick={() => handleStartCall('video')}
-                        title={isActivePartnerBlocked ? 'Unblock to video call' : 'Start Video Call'}
+                        title={
+                          isActivePartnerBlocked
+                            ? 'Unblock to video call'
+                            : isBlockedByActivePartner
+                              ? 'You are blocked by this user'
+                              : 'Start Video Call'
+                        }
                         aria-label="Start Video Call"
                         className={`p-2 rounded-lg transition-colors cursor-pointer ${
-                          isActivePartnerBlocked
+                          isActivePartnerBlocked || isBlockedByActivePartner
                             ? 'text-neutral-400 hover:bg-neutral-200/50'
                             : 'text-neutral-600 hover:text-[#008069] hover:bg-neutral-200/70'
                         }`}
@@ -2275,6 +2331,37 @@ function WorkspaceApp() {
                   visibleMessages.map((msg) => {
                     const isMine = msg.senderId === profile.uid;
                     const isStarred = isMine ? (msg as ChatMessage).starredBySender : (msg as ChatMessage).starredByRecipient;
+
+                    // Small centered system pill for block / unblock events
+                    if (msg.kind === 'text' && msg.dataPacket?.title === 'block_event') {
+                      const isBlockEvent = msg.dataPacket.category === 'system_block';
+                      const partnerLabel = activePartner?.displayName || 'them';
+                      const pillLabel = isBlockEvent
+                        ? isMine
+                          ? `You blocked ${partnerLabel}`
+                          : `You are blocked by ${partnerLabel}`
+                        : isMine
+                          ? `You unblocked ${partnerLabel}`
+                          : `You are unblocked by ${partnerLabel}`;
+
+                      return (
+                        <div key={msg.id} className="flex justify-center my-2">
+                          <div
+                            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-medium border shadow-2xs select-none ${
+                              isBlockEvent
+                                ? 'bg-red-50/95 border-red-200 text-red-700'
+                                : 'bg-emerald-50/95 border-emerald-200 text-[#008069]'
+                            }`}
+                          >
+                            <Ban className="w-3 h-3 shrink-0" />
+                            <span>{pillLabel}</span>
+                            <span className="text-[10px] opacity-70 tabular-nums ml-1">
+                              {formatBubbleTime(msg.createdAt)}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    }
 
                     return (
                       <div
@@ -2500,6 +2587,15 @@ function WorkspaceApp() {
                   >
                     Unblock
                   </button>
+                </div>
+              ) : activeChat && activePartner && isBlockedByActivePartner ? (
+                <div className="px-4 sm:px-6 py-3 bg-[#F0F2F5] border-t border-neutral-200 flex items-center justify-center gap-2.5 shrink-0">
+                  <div className="w-7 h-7 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                    <Ban className="w-3.5 h-3.5" />
+                  </div>
+                  <p className="text-xs font-medium text-neutral-700 text-center">
+                    You are blocked by <span className="font-semibold text-[#111B21]">{activePartner.displayName}</span>. You cannot send messages or place calls.
+                  </p>
                 </div>
               ) : (
                 <form
