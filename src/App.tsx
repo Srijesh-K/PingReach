@@ -22,6 +22,7 @@ import {
   Info,
   Loader2,
   Paperclip,
+  Pencil,
   Phone,
   RefreshCw,
   Reply,
@@ -59,6 +60,7 @@ import {
   deleteMessageForEveryone,
   deleteMessageForMe,
   deleteSavedContact,
+  editSentMessage,
   ensureDirectChat,
   ensureUserAccount,
   markChatAndMessagesRead,
@@ -224,6 +226,7 @@ function WorkspaceApp() {
   // Composer & Modals
   const [draftText, setDraftText] = useState('');
   const [replyTo, setReplyTo] = useState<{ text: string; senderName: string } | null>(null);
+  const [editingMessage, setEditingMessage] = useState<ChatMessage | GroupMessage | null>(null);
   const [sendingMessage, setSendingMessage] = useState(false);
   const [showNewChatModal, setShowNewChatModal] = useState(false);
   const [showNewGroupModal, setShowNewGroupModal] = useState(false);
@@ -726,6 +729,38 @@ function WorkspaceApp() {
     }, 3000);
   };
 
+  // Clear in-progress message edit when switching conversations
+  useEffect(() => {
+    setEditingMessage(null);
+  }, [selectedChatId, selectedGroupId]);
+
+  const canEditMessage = (msg: ChatMessage | GroupMessage): boolean => {
+    if (!profile) return false;
+    return (
+      msg.senderId === profile.uid &&
+      !msg.isDeletedForEveryone &&
+      msg.kind === 'text' &&
+      msg.dataPacket?.title !== 'block_event'
+    );
+  };
+
+  const startEditingMessage = (msg: ChatMessage | GroupMessage) => {
+    if (!canEditMessage(msg)) return;
+    setReplyTo(null);
+    setEditingMessage(msg);
+    setDraftText(msg.text);
+    setContextMenu(null);
+    window.setTimeout(() => {
+      chatInputRef.current?.focus();
+    }, 0);
+  };
+
+  const cancelEditingMessage = () => {
+    setEditingMessage(null);
+    setDraftText('');
+    clearMyTypingStatus();
+  };
+
   const handleSendText = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if ((!activeChat && !activeGroup) || !profile || !draftText.trim() || sendingMessage) return;
@@ -740,6 +775,38 @@ function WorkspaceApp() {
 
     clearMyTypingStatus();
     const textToSend = draftText;
+
+    if (editingMessage) {
+      const targetMsg = editingMessage;
+      const collectionName: 'chats' | 'groups' = activeChat ? 'chats' : 'groups';
+      const targetId = activeChat ? activeChat.chatId : activeGroup!.groupId;
+      setEditingMessage(null);
+      setDraftText('');
+      setSendingMessage(true);
+      chatInputRef.current?.focus();
+
+      try {
+        await editSentMessage({
+          collectionName,
+          targetId,
+          message: targetMsg,
+          uid: profile.uid,
+          newText: textToSend,
+        });
+        if (textToSend.trim() !== targetMsg.text.trim()) {
+          showToast('Message edited');
+        }
+      } catch (err) {
+        setEditingMessage(targetMsg);
+        setDraftText(textToSend);
+        showToast(err instanceof Error ? err.message : 'Failed to edit message.');
+      } finally {
+        setSendingMessage(false);
+        chatInputRef.current?.focus();
+      }
+      return;
+    }
+
     const replySnapshot = replyTo;
     setDraftText('');
     setReplyTo(null);
@@ -2608,7 +2675,8 @@ function WorkspaceApp() {
 
                                 <button
                                   type="button"
-                                  onClick={() =>
+                                  onClick={() => {
+                                    setEditingMessage(null);
                                     setReplyTo({
                                       text: msg.text,
                                       senderName: isMine
@@ -2616,14 +2684,26 @@ function WorkspaceApp() {
                                         : activeGroup
                                           ? (msg as GroupMessage).senderName || 'Member'
                                           : activePartner?.displayName || 'User',
-                                    })
-                                  }
+                                    });
+                                  }}
                                   title="Reply"
                                   className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity hover:text-[#111B21] inline-flex items-center gap-0.5 cursor-pointer"
                                 >
                                   <Reply className="w-3 h-3" />
                                   <span>Reply</span>
                                 </button>
+
+                                {canEditMessage(msg) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => startEditingMessage(msg)}
+                                    title="Edit message"
+                                    className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity hover:text-[#008069] inline-flex items-center gap-0.5 cursor-pointer"
+                                  >
+                                    <Pencil className="w-3 h-3" />
+                                    <span>Edit</span>
+                                  </button>
+                                )}
 
                                 {activeChat && (
                                   <button
@@ -2640,6 +2720,10 @@ function WorkspaceApp() {
                                   </button>
                                 )}
                               </>
+                            )}
+
+                            {msg.isEdited && !msg.isDeletedForEveryone && (
+                              <span className="italic text-[10px] text-neutral-500">Edited</span>
                             )}
 
                             <span className="tabular-nums">{formatBubbleTime(msg.createdAt)}</span>
@@ -2700,8 +2784,33 @@ function WorkspaceApp() {
                 <div ref={messagesEndRef} />
               </div>
 
+              {/* Editing Message Banner */}
+              {editingMessage && (
+                <div className="px-4 sm:px-6 py-2 bg-[#F8FAF9] border-t border-neutral-200 flex items-center justify-between gap-3 shrink-0">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-7 h-7 rounded-full bg-[#008069]/10 text-[#008069] flex items-center justify-center shrink-0">
+                      <Pencil className="w-3.5 h-3.5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[#008069]">
+                        Editing message
+                      </p>
+                      <p className="text-xs text-neutral-600 truncate">{editingMessage.text}</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={cancelEditingMessage}
+                    aria-label="Cancel editing"
+                    className="p-1 text-neutral-500 hover:text-neutral-900 rounded cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
               {/* Reply Context Banner */}
-              {replyTo && (
+              {replyTo && !editingMessage && (
                 <div className="px-4 sm:px-6 py-2 bg-[#F8FAF9] border-t border-neutral-200 flex items-center justify-between gap-3 shrink-0">
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-[#008069]">
@@ -2807,6 +2916,11 @@ function WorkspaceApp() {
                       emitTypingActivity(nextVal);
                     }}
                     onKeyDown={(e) => {
+                      if (e.key === 'Escape' && editingMessage) {
+                        e.preventDefault();
+                        cancelEditingMessage();
+                        return;
+                      }
                       if (e.key === 'Enter' && !e.shiftKey) {
                         e.preventDefault();
                         if (draftText.trim()) {
@@ -2814,7 +2928,11 @@ function WorkspaceApp() {
                         }
                       }
                     }}
-                    placeholder={`Message ${activeGroup ? activeGroup.name : (activePartner?.displayName || 'Chat')}`}
+                    placeholder={
+                      editingMessage
+                        ? 'Edit your message...'
+                        : `Message ${activeGroup ? activeGroup.name : (activePartner?.displayName || 'Chat')}`
+                    }
                     className="flex-1 min-w-0 min-h-[38px] sm:min-h-[40px] max-h-32 px-2 sm:px-4 py-2 text-sm leading-5 bg-transparent rounded-2xl sm:rounded-lg resize-none focus:outline-none placeholder:truncate"
                   />
 
@@ -2849,7 +2967,7 @@ function WorkspaceApp() {
                 <button
                   type="submit"
                   disabled={!draftText.trim() || sendingMessage}
-                  aria-label="Send message"
+                  aria-label={editingMessage ? 'Save edited message' : 'Send message'}
                   onMouseDown={(e) => {
                     // Prevent button click from taking focus away from textarea
                     e.preventDefault();
@@ -2863,8 +2981,8 @@ function WorkspaceApp() {
                   }}
                   className="w-10 h-10 sm:w-auto sm:h-auto sm:px-4 sm:py-2.5 bg-[#008069] hover:bg-[#006D59] text-white text-xs font-semibold rounded-full sm:rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
                 >
-                  <Send className="w-4 h-4" />
-                  <span className="hidden sm:inline">Send</span>
+                  {editingMessage ? <Check className="w-4 h-4" /> : <Send className="w-4 h-4" />}
+                  <span className="hidden sm:inline">{editingMessage ? 'Save' : 'Send'}</span>
                 </button>
               </form>
               )}
@@ -2978,6 +3096,7 @@ function WorkspaceApp() {
                       ? (contextMenu.message as GroupMessage).senderName || 'Member'
                       : activePartner?.displayName || 'User',
               });
+              setEditingMessage(null);
               setContextMenu(null);
             }}
             className="w-full px-3.5 py-2 text-left text-neutral-700 hover:bg-[#F5F6F6] flex items-center gap-2.5 cursor-pointer transition-colors"
@@ -2985,6 +3104,17 @@ function WorkspaceApp() {
             <Reply className="w-4 h-4 text-neutral-500" />
             <span>Reply</span>
           </button>
+
+          {canEditMessage(contextMenu.message) && (
+            <button
+              type="button"
+              onClick={() => startEditingMessage(contextMenu.message)}
+              className="w-full px-3.5 py-2 text-left text-neutral-700 hover:bg-[#F5F6F6] flex items-center gap-2.5 cursor-pointer transition-colors"
+            >
+              <Pencil className="w-4 h-4 text-[#008069]" />
+              <span>Edit Message</span>
+            </button>
+          )}
 
           <button
             type="button"
