@@ -96,6 +96,13 @@ export interface BlockedUserEntry {
   createdAt: Timestamp | null;
 }
 
+export interface TypingStatusEntry {
+  uid: string;
+  displayName: string;
+  isTyping: boolean;
+  updatedAt: Timestamp | null;
+}
+
 export interface DirectChat {
   chatId: string;
   userOneId: string;
