@@ -27,6 +27,7 @@ import {
   MessageKind,
   PrivateUserInfo,
   PublicProfile,
+  TypingStatusEntry,
   VALIDATION_RULES,
 } from '../types/chat';
 
@@ -1320,4 +1321,45 @@ export async function deleteGroupMessageForEveryone(
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
+}
+
+export async function setTypingStatus(params: {
+  collectionName: 'chats' | 'groups';
+  targetId: string;
+  me: PublicProfile;
+  isTyping: boolean;
+}): Promise<void> {
+  const typingRef = doc(db, params.collectionName, params.targetId, 'typing', params.me.uid);
+  try {
+    await setDoc(typingRef, {
+      uid: params.me.uid,
+      displayName: clampString(params.me.displayName, VALIDATION_RULES.DISPLAY_NAME_MAX) || 'User',
+      isTyping: params.isTyping,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    console.warn('setTypingStatus error:', error);
+  }
+}
+
+export function subscribeToTypingStatus(params: {
+  collectionName: 'chats' | 'groups';
+  targetId: string;
+  myUid: string;
+  onTypingUsers: (users: TypingStatusEntry[]) => void;
+}): () => void {
+  const typingCol = collection(db, params.collectionName, params.targetId, 'typing');
+  return onSnapshot(
+    typingCol,
+    (snapshot) => {
+      const active = snapshot.docs
+        .map((d) => d.data() as TypingStatusEntry)
+        .filter((entry) => entry.uid !== params.myUid && entry.isTyping === true);
+      params.onTypingUsers(active);
+    },
+    (error) => {
+      console.warn('subscribeToTypingStatus error:', error);
+      params.onTypingUsers([]);
+    }
+  );
 }
