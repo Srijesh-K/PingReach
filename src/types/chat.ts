@@ -87,6 +87,15 @@ export interface ContactEntry {
   updatedAt: Timestamp | null;
 }
 
+export interface BlockedUserEntry {
+  ownerId: string;
+  blockedUid: string;
+  blockedHandle: string;
+  blockedName: string;
+  avatarColor: string;
+  createdAt: Timestamp | null;
+}
+
 export interface DirectChat {
   chatId: string;
   userOneId: string;
