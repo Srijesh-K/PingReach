@@ -411,8 +411,34 @@ export function subscribeToContacts(
   );
 }
 
+async function sendBlockEventNotice(
+  me: PublicProfile,
+  targetUid: string,
+  eventType: 'system_block' | 'system_unblock'
+): Promise<void> {
+  try {
+    const { chatId } = buildCanonicalChatId(me.uid, targetUid);
+    const chatSnap = await getDoc(doc(db, 'chats', chatId));
+    if (!chatSnap.exists()) return;
+
+    await sendChatMessage({
+      chat: chatSnap.data() as DirectChat,
+      me,
+      kind: 'text',
+      text: eventType === 'system_block' ? '[Blocked]' : '[Unblocked]',
+      dataPacket: {
+        title: 'block_event',
+        category: eventType,
+      },
+    });
+  } catch (err) {
+    console.warn('Could not send block status notice:', err);
+  }
+}
+
 export async function blockUser(params: {
   ownerId: string;
+  me?: PublicProfile;
   target: {
     uid: string;
     handle: string;
@@ -422,6 +448,11 @@ export async function blockUser(params: {
 }): Promise<void> {
   if (params.ownerId === params.target.uid) {
     throw new Error('You cannot block yourself.');
+  }
+
+  // Send the small chat notice before creating the block document so rules allow it
+  if (params.me) {
+    await sendBlockEventNotice(params.me, params.target.uid, 'system_block');
   }
 
   const path = `users/${params.ownerId}/blocked/${params.target.uid}`;
@@ -452,12 +483,21 @@ export async function blockUser(params: {
   }
 }
 
-export async function unblockUser(ownerId: string, blockedUid: string): Promise<void> {
+export async function unblockUser(
+  ownerId: string,
+  blockedUid: string,
+  me?: PublicProfile
+): Promise<void> {
   const path = `users/${ownerId}/blocked/${blockedUid}`;
   try {
     await deleteDoc(doc(db, 'users', ownerId, 'blocked', blockedUid));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+
+  // Send the small unblocked chat notice after removing the block document
+  if (me) {
+    await sendBlockEventNotice(me, blockedUid, 'system_unblock');
   }
 }
 
@@ -476,6 +516,23 @@ export function subscribeToBlockedUsers(
     },
     (error) => {
       console.warn('subscribeToBlockedUsers error:', error);
+    }
+  );
+}
+
+export function subscribeToBlockedByUser(
+  myUid: string,
+  partnerUid: string,
+  onStatus: (isBlockedByPartner: boolean) => void
+): () => void {
+  return onSnapshot(
+    doc(db, 'users', partnerUid, 'blocked', myUid),
+    (snapshot) => {
+      onStatus(snapshot.exists());
+    },
+    (error) => {
+      console.warn('subscribeToBlockedByUser error:', error);
+      onStatus(false);
     }
   );
 }
