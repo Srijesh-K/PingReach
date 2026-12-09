@@ -14,6 +14,8 @@ import {
   Copy,
   Database,
   Download,
+  ExternalLink,
+  Link2,
   LogOut,
   MailCheck,
   MessageSquare,
@@ -117,6 +119,44 @@ function formatShortTime(ts: Timestamp | null): string {
 function formatBubbleTime(ts: Timestamp | null): string {
   if (!ts || typeof ts.toDate !== 'function') return '';
   return ts.toDate().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function normalizeSafeHttpUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const withScheme = /^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(withScheme);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function renderMessageTextWithLinks(text: string): React.ReactNode {
+  const urlRegex = /(https?:\/\/[^\s<>()]+[^\s<>().,!?;:'"])/gi;
+  const parts = text.split(urlRegex);
+  if (parts.length === 1) return text;
+  return parts.map((part, idx) => {
+    if (/^https?:\/\//i.test(part)) {
+      return (
+        <a
+          key={idx}
+          href={part}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(e) => e.stopPropagation()}
+          className="text-[#0284C7] underline hover:opacity-80 break-all"
+        >
+          {part}
+        </a>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
 }
 
 function getPartnerFromChat(chat: DirectChat, myUid: string, contacts: ContactEntry[]) {
@@ -233,6 +273,12 @@ function WorkspaceApp() {
   const [showGroupInfoModal, setShowGroupInfoModal] = useState(false);
   const [showProfileDrawer, setShowProfileDrawer] = useState(false);
   const [showDataComposer, setShowDataComposer] = useState(false);
+  const [showLinkComposer, setShowLinkComposer] = useState(false);
+  const [linkUrlInput, setLinkUrlInput] = useState('');
+  const [linkTitleInput, setLinkTitleInput] = useState('');
+  const [linkNoteInput, setLinkNoteInput] = useState('');
+  const [sendingLink, setSendingLink] = useState(false);
+  const [linkError, setLinkError] = useState<string | null>(null);
   const [copiedOwnId, setCopiedOwnId] = useState(false);
   const [verificationSent, setVerificationSent] = useState(false);
   const [emptyImgBroken, setEmptyImgBroken] = useState(false);
@@ -846,6 +892,83 @@ function WorkspaceApp() {
       setSendingMessage(false);
       // Ensure focus remains intact after async completion
       chatInputRef.current?.focus();
+    }
+  };
+
+  const openLinkComposer = () => {
+    setLinkUrlInput('');
+    setLinkTitleInput('');
+    setLinkNoteInput('');
+    setLinkError(null);
+    setShowLinkComposer(true);
+  };
+
+  const handleSendLink = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if ((!activeChat && !activeGroup) || !profile || sendingLink) return;
+    if (activeChat && isActivePartnerBlocked) {
+      setLinkError('Unblock this contact to send links.');
+      return;
+    }
+    if (activeChat && isBlockedByActivePartner) {
+      setLinkError(`You are blocked by ${activePartner?.displayName || 'this user'}.`);
+      return;
+    }
+
+    const safeUrl = normalizeSafeHttpUrl(linkUrlInput);
+    if (!safeUrl || safeUrl.length > VALIDATION_RULES.PACKET_VALUE_MAX) {
+      setLinkError('Enter a valid http:// or https:// URL.');
+      return;
+    }
+
+    let fallbackTitle = 'Shared Link';
+    try {
+      fallbackTitle = new URL(safeUrl).hostname || 'Shared Link';
+    } catch {
+      fallbackTitle = 'Shared Link';
+    }
+    const cleanTitle =
+      linkTitleInput.trim().slice(0, VALIDATION_RULES.PACKET_TITLE_MAX) || fallbackTitle;
+    const cleanNote = linkNoteInput.trim().slice(0, VALIDATION_RULES.PACKET_VALUE_MAX);
+
+    const linkPacket = {
+      title: cleanTitle,
+      category: 'Web Link',
+      fieldOneLabel: 'Redirect URL',
+      fieldOneValue: safeUrl,
+      ...(cleanNote ? { fieldTwoLabel: 'Note', fieldTwoValue: cleanNote } : {}),
+    };
+
+    setSendingLink(true);
+    setLinkError(null);
+    try {
+      const displayText = cleanNote ? `${cleanTitle} — ${cleanNote}` : cleanTitle;
+      if (activeChat) {
+        await sendChatMessage({
+          chat: activeChat,
+          me: profile,
+          kind: 'data_record',
+          text: displayText,
+          replyTo,
+          dataPacket: linkPacket,
+        });
+      } else if (activeGroup) {
+        await sendGroupMessage({
+          group: activeGroup,
+          me: profile,
+          kind: 'data_record',
+          text: displayText,
+          replyTo,
+          dataPacket: linkPacket,
+        });
+      }
+      setReplyTo(null);
+      setShowLinkComposer(false);
+      showToast('Link sent');
+    } catch (err) {
+      setLinkError(err instanceof Error ? err.message : 'Could not send link.');
+    } finally {
+      setSendingLink(false);
     }
   };
 
@@ -2609,7 +2732,7 @@ function WorkspaceApp() {
                           ) : (
                             <>
                               <p className="text-sm leading-relaxed whitespace-pre-wrap break-words">
-                                {msg.text}
+                                {renderMessageTextWithLinks(msg.text)}
                               </p>
 
                               {/* Structured Data Packet Card */}
@@ -2903,6 +3026,16 @@ function WorkspaceApp() {
                   <span>Send Data</span>
                 </button>
 
+                <button
+                  type="button"
+                  onClick={openLinkComposer}
+                  title="Send a clickable link"
+                  className="hidden sm:inline-flex px-3 py-2.5 bg-white border border-neutral-300 hover:border-[#008069] text-[#111B21] text-xs font-semibold rounded-lg transition-colors items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Link2 className="w-4 h-4 text-[#008069]" />
+                  <span>Send Link</span>
+                </button>
+
                 {/* Input Pill (spacious on mobile with inline quick-action icons) */}
                 <div className="flex-1 min-w-0 bg-white border border-neutral-300 focus-within:border-[#008069] rounded-2xl sm:rounded-lg flex items-end px-2 sm:px-0 py-0.5 sm:py-0 gap-1">
                   <textarea
@@ -2938,6 +3071,15 @@ function WorkspaceApp() {
 
                   {/* Mobile inline quick actions inside the input pill */}
                   <div className="flex sm:hidden items-center gap-0.5 pb-1 pr-0.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={openLinkComposer}
+                      title="Send a clickable link"
+                      aria-label="Send link"
+                      className="p-1.5 text-[#008069] hover:bg-neutral-100 rounded-full transition-colors cursor-pointer"
+                    >
+                      <Link2 className="w-4 h-4" />
+                    </button>
                     <button
                       type="button"
                       onClick={() => setShowDataComposer(true)}
@@ -3053,6 +3195,107 @@ function WorkspaceApp() {
             setReplyTo(null);
           }}
         />
+      )}
+
+      {showLinkComposer && (activeChat || activeGroup) && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-neutral-200 overflow-hidden">
+            <div className="px-5 py-4 bg-[#F0F2F5] border-b border-neutral-200 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-[#008069]/10 text-[#008069] flex items-center justify-center">
+                  <Link2 className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-[#111B21]">Send Link</h3>
+                  <p className="text-[11px] text-neutral-500">
+                    Share a clickable redirect card with{' '}
+                    {activeGroup ? activeGroup.name : activePartner?.displayName}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowLinkComposer(false)}
+                aria-label="Close send link modal"
+                className="p-1.5 text-neutral-500 hover:text-neutral-900 rounded-lg hover:bg-neutral-200/70 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSendLink} className="p-5 space-y-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                  Link URL <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  autoFocus
+                  required
+                  value={linkUrlInput}
+                  onChange={(e) => {
+                    setLinkUrlInput(e.target.value);
+                    if (linkError) setLinkError(null);
+                  }}
+                  placeholder="https://example.com/resource"
+                  className="w-full px-3 py-2 text-xs font-mono bg-[#F8FAF9] border border-neutral-300 rounded-lg focus:outline-none focus:border-[#008069]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                  Title (optional)
+                </label>
+                <input
+                  type="text"
+                  maxLength={VALIDATION_RULES.PACKET_TITLE_MAX}
+                  value={linkTitleInput}
+                  onChange={(e) => setLinkTitleInput(e.target.value)}
+                  placeholder="e.g. Project Demo, Meeting Link"
+                  className="w-full px-3 py-2 text-xs bg-[#F8FAF9] border border-neutral-300 rounded-lg focus:outline-none focus:border-[#008069]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                  Note (optional)
+                </label>
+                <input
+                  type="text"
+                  maxLength={VALIDATION_RULES.PACKET_VALUE_MAX}
+                  value={linkNoteInput}
+                  onChange={(e) => setLinkNoteInput(e.target.value)}
+                  placeholder="Short description for the receiver"
+                  className="w-full px-3 py-2 text-xs bg-[#F8FAF9] border border-neutral-300 rounded-lg focus:outline-none focus:border-[#008069]"
+                />
+              </div>
+
+              {linkError && (
+                <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg p-2.5">
+                  {linkError}
+                </p>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowLinkComposer(false)}
+                  className="px-4 py-2 text-xs font-semibold text-neutral-700 bg-neutral-100 hover:bg-neutral-200 rounded-lg cursor-pointer transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={sendingLink || !linkUrlInput.trim()}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-[#008069] hover:bg-[#006D59] rounded-lg cursor-pointer transition-colors inline-flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>{sendingLink ? 'Sending...' : 'Send Link'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
       {/* Right Click Message Context Menu */}
       {contextMenu && (activePartner || activeGroup) && profile && (
