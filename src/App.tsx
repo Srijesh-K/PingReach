@@ -66,6 +66,7 @@ import {
   savePersonToContacts,
   sendChatMessage,
   sendGroupMessage,
+  setTypingStatus,
   subscribeToBlockedByUser,
   subscribeToBlockedUsers,
   subscribeToChatMessages,
@@ -73,6 +74,7 @@ import {
   subscribeToGroupMessages,
   subscribeToMyChats,
   subscribeToMyGroups,
+  subscribeToTypingStatus,
   toggleGroupMessageReaction,
   toggleMessageReaction,
   toggleMessageStar,
@@ -89,6 +91,7 @@ import {
   GroupMessage,
   PrivateUserInfo,
   PublicProfile,
+  TypingStatusEntry,
   VALIDATION_RULES,
 } from './types/chat';
 import emptyChatImg from './assets/images/empty_chat_workspace_1792852724615.jpg';
@@ -459,6 +462,11 @@ function WorkspaceApp() {
 
   const isActivePartnerBlocked = activePartner ? blockedUidSet.has(activePartner.uid) : false;
   const [isBlockedByActivePartner, setIsBlockedByActivePartner] = useState(false);
+  const [typingUsers, setTypingUsers] = useState<TypingStatusEntry[]>([]);
+  const [typingNowMs, setTypingNowMs] = useState(() => Date.now());
+  const typingStopTimerRef = useRef<number | null>(null);
+  const lastTypingSentAtRef = useRef<number>(0);
+  const isTypingSentRef = useRef<boolean>(false);
 
   // Listen in real time if the active chat partner has blocked the current user
   useEffect(() => {
@@ -473,6 +481,67 @@ function WorkspaceApp() {
 
     return () => unsub();
   }, [profile?.uid, activePartner?.uid, needsVerification]);
+
+  // Listen in real time for typing indicators in the active direct chat or group
+  useEffect(() => {
+    if (!profile?.uid || needsVerification || (!selectedChatId && !selectedGroupId)) {
+      setTypingUsers([]);
+      return;
+    }
+
+    const collectionName: 'chats' | 'groups' = selectedChatId ? 'chats' : 'groups';
+    const targetId = selectedChatId || selectedGroupId!;
+
+    const unsub = subscribeToTypingStatus({
+      collectionName,
+      targetId,
+      myUid: profile.uid,
+      onTypingUsers: (users) => {
+        setTypingUsers(users);
+        setTypingNowMs(Date.now());
+      },
+    });
+
+    return () => {
+      unsub();
+      setTypingUsers([]);
+      if (typingStopTimerRef.current) {
+        window.clearTimeout(typingStopTimerRef.current);
+        typingStopTimerRef.current = null;
+      }
+      if (isTypingSentRef.current) {
+        isTypingSentRef.current = false;
+        lastTypingSentAtRef.current = 0;
+        setTypingStatus({
+          collectionName,
+          targetId,
+          me: profile,
+          isTyping: false,
+        }).catch(() => {});
+      }
+    };
+  }, [selectedChatId, selectedGroupId, profile?.uid, needsVerification]);
+
+  // Expire stale typing indicators automatically after 10 seconds
+  useEffect(() => {
+    if (typingUsers.length === 0) return;
+    const interval = window.setInterval(() => {
+      setTypingNowMs(Date.now());
+    }, 2000);
+    return () => window.clearInterval(interval);
+  }, [typingUsers.length]);
+
+  const activeTypingUsers = useMemo(() => {
+    if (activeChat && (isActivePartnerBlocked || isBlockedByActivePartner)) {
+      return [];
+    }
+    return typingUsers.filter((entry) => {
+      if (!entry.updatedAt || typeof entry.updatedAt.toMillis !== 'function') {
+        return true;
+      }
+      return typingNowMs - entry.updatedAt.toMillis() < 10000;
+    });
+  }, [typingUsers, typingNowMs, activeChat, isActivePartnerBlocked, isBlockedByActivePartner]);
 
   // 4. Listen to WebRTC Call State & Incoming Calls
   useEffect(() => {
@@ -607,6 +676,56 @@ function WorkspaceApp() {
     setSidebarTab('all');
   };
 
+  const clearMyTypingStatus = () => {
+    if (typingStopTimerRef.current) {
+      window.clearTimeout(typingStopTimerRef.current);
+      typingStopTimerRef.current = null;
+    }
+    if (!isTypingSentRef.current || !profile || (!activeChat && !activeGroup)) return;
+    isTypingSentRef.current = false;
+    lastTypingSentAtRef.current = 0;
+    const collectionName: 'chats' | 'groups' = activeChat ? 'chats' : 'groups';
+    const targetId = activeChat ? activeChat.chatId : activeGroup!.groupId;
+    setTypingStatus({
+      collectionName,
+      targetId,
+      me: profile,
+      isTyping: false,
+    }).catch(() => {});
+  };
+
+  const emitTypingActivity = (nextValue: string) => {
+    if (!profile || (!activeChat && !activeGroup)) return;
+    if (activeChat && (isActivePartnerBlocked || isBlockedByActivePartner)) return;
+
+    if (!nextValue.trim()) {
+      clearMyTypingStatus();
+      return;
+    }
+
+    const now = Date.now();
+    const collectionName: 'chats' | 'groups' = activeChat ? 'chats' : 'groups';
+    const targetId = activeChat ? activeChat.chatId : activeGroup!.groupId;
+
+    if (!isTypingSentRef.current || now - lastTypingSentAtRef.current > 2500) {
+      isTypingSentRef.current = true;
+      lastTypingSentAtRef.current = now;
+      setTypingStatus({
+        collectionName,
+        targetId,
+        me: profile,
+        isTyping: true,
+      }).catch(() => {});
+    }
+
+    if (typingStopTimerRef.current) {
+      window.clearTimeout(typingStopTimerRef.current);
+    }
+    typingStopTimerRef.current = window.setTimeout(() => {
+      clearMyTypingStatus();
+    }, 3000);
+  };
+
   const handleSendText = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if ((!activeChat && !activeGroup) || !profile || !draftText.trim() || sendingMessage) return;
@@ -619,6 +738,7 @@ function WorkspaceApp() {
       return;
     }
 
+    clearMyTypingStatus();
     const textToSend = draftText;
     const replySnapshot = replyTo;
     setDraftText('');
@@ -2113,13 +2233,23 @@ function WorkspaceApp() {
                       )}
                     </div>
                     <p className="text-[11px] sm:text-xs text-neutral-500 truncate">
-                      {activeGroup
-                        ? `${activeGroup.memberIds.length} members · Group`
-                        : isActivePartnerBlocked
-                          ? `@${activePartner?.handle} · Blocked`
-                          : isBlockedByActivePartner
-                            ? `@${activePartner?.handle} · You are blocked`
-                            : `@${activePartner?.handle} · Direct Conversation`}
+                      {activeTypingUsers.length > 0 ? (
+                        <span className="text-[#008069] font-semibold">
+                          {activeGroup
+                            ? activeTypingUsers.length === 1
+                              ? `${activeTypingUsers[0].displayName} is typing...`
+                              : `${activeTypingUsers.length} people are typing...`
+                            : 'typing...'}
+                        </span>
+                      ) : activeGroup ? (
+                        `${activeGroup.memberIds.length} members · Group`
+                      ) : isActivePartnerBlocked ? (
+                        `@${activePartner?.handle} · Blocked`
+                      ) : isBlockedByActivePartner ? (
+                        `@${activePartner?.handle} · You are blocked`
+                      ) : (
+                        `@${activePartner?.handle} · Direct Conversation`
+                      )}
                     </p>
                   </div>
                 </div>
@@ -2540,6 +2670,33 @@ function WorkspaceApp() {
                     );
                   })
                 )}
+                {activeTypingUsers.length > 0 && (
+                  <div className="flex justify-start">
+                    <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white border border-neutral-200/90 text-xs text-neutral-600 shadow-2xs">
+                      <span className="inline-flex items-center gap-1" aria-hidden="true">
+                        <span
+                          className="w-1.5 h-1.5 rounded-full bg-[#008069] animate-bounce"
+                          style={{ animationDelay: '0ms' }}
+                        />
+                        <span
+                          className="w-1.5 h-1.5 rounded-full bg-[#008069] animate-bounce"
+                          style={{ animationDelay: '150ms' }}
+                        />
+                        <span
+                          className="w-1.5 h-1.5 rounded-full bg-[#008069] animate-bounce"
+                          style={{ animationDelay: '300ms' }}
+                        />
+                      </span>
+                      <span className="font-medium text-[#008069]">
+                        {activeGroup
+                          ? activeTypingUsers.length === 1
+                            ? `${activeTypingUsers[0].displayName} is typing...`
+                            : `${activeTypingUsers.length} people are typing...`
+                          : 'typing...'}
+                      </span>
+                    </div>
+                  </div>
+                )}
                 <div ref={messagesEndRef} />
               </div>
 
@@ -2644,7 +2801,11 @@ function WorkspaceApp() {
                     rows={1}
                     maxLength={VALIDATION_RULES.MESSAGE_TEXT_MAX}
                     value={draftText}
-                    onChange={(e) => setDraftText(e.target.value)}
+                    onChange={(e) => {
+                      const nextVal = e.target.value;
+                      setDraftText(nextVal);
+                      emitTypingActivity(nextVal);
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && !e.shiftKey) {
                         e.preventDefault();
