@@ -53,6 +53,7 @@ import { ActiveCallOverlay } from './components/ActiveCallOverlay';
 import { webrtcService } from './services/webrtcService';
 import type { ActiveCallState, CallRecord, CallType } from './types/call';
 import {
+  blockUser,
   deleteGroupMessageForEveryone,
   deleteGroupMessageForMe,
   deleteMessageForEveryone,
@@ -65,6 +66,7 @@ import {
   savePersonToContacts,
   sendChatMessage,
   sendGroupMessage,
+  subscribeToBlockedUsers,
   subscribeToChatMessages,
   subscribeToContacts,
   subscribeToGroupMessages,
@@ -73,10 +75,12 @@ import {
   toggleGroupMessageReaction,
   toggleMessageReaction,
   toggleMessageStar,
+  unblockUser,
   updateMyProfile,
 } from './services/chatService';
 import {
   AVATAR_PALETTE,
+  BlockedUserEntry,
   ChatMessage,
   ContactEntry,
   DirectChat,
@@ -192,6 +196,7 @@ function WorkspaceApp() {
   const [chats, setChats] = useState<DirectChat[]>([]);
   const [groups, setGroups] = useState<GroupChat[]>([]);
   const [contacts, setContacts] = useState<ContactEntry[]>([]);
+  const [blockedUsers, setBlockedUsers] = useState<BlockedUserEntry[]>([]);
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -233,6 +238,14 @@ function WorkspaceApp() {
   // Chat Actions Menu & Toast
   const [chatMenuOpen, setChatMenuOpen] = useState(false);
   const [showClearModal, setShowClearModal] = useState(false);
+  const [blockTarget, setBlockTarget] = useState<{
+    uid: string;
+    handle: string;
+    displayName: string;
+    avatarColor: string;
+    isBlocked: boolean;
+  } | null>(null);
+  const [blockingBusy, setBlockingBusy] = useState(false);
   const [clearedAtMap, setClearedAtMap] = useState<Record<string, number>>({});
   const [toastNotice, setToastNotice] = useState<string | null>(null);
   const chatMenuRef = useRef<HTMLDivElement | null>(null);
@@ -334,6 +347,7 @@ function WorkspaceApp() {
         setNeedsVerification(false);
         setChats([]);
         setContacts([]);
+        setBlockedUsers([]);
         setSelectedChatId(null);
         setMessages([]);
         setAuthReady(true);
@@ -362,6 +376,7 @@ function WorkspaceApp() {
     let unsubChats = () => {};
     let unsubGroups = () => {};
     let unsubContacts = () => {};
+    let unsubBlocked = () => {};
 
     try {
       unsubChats = subscribeToMyChats(profile.uid, (nextChats) => {
@@ -373,6 +388,9 @@ function WorkspaceApp() {
       unsubContacts = subscribeToContacts(profile.uid, (nextContacts) => {
         setContacts(nextContacts);
       });
+      unsubBlocked = subscribeToBlockedUsers(profile.uid, (nextBlocked) => {
+        setBlockedUsers(nextBlocked);
+      });
     } catch (err) {
       setBootError(err instanceof Error ? err : new Error(String(err)));
     }
@@ -381,6 +399,7 @@ function WorkspaceApp() {
       unsubChats();
       unsubGroups();
       unsubContacts();
+      unsubBlocked();
     };
   }, [authReady, profile?.uid, needsVerification]);
 
@@ -427,6 +446,18 @@ function WorkspaceApp() {
     [activeChat, profile, contacts]
   );
 
+  const blockedUidSet = useMemo(
+    () => new Set(blockedUsers.map((entry) => entry.blockedUid)),
+    [blockedUsers]
+  );
+
+  const blockedUidSetRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    blockedUidSetRef.current = blockedUidSet;
+  }, [blockedUidSet]);
+
+  const isActivePartnerBlocked = activePartner ? blockedUidSet.has(activePartner.uid) : false;
+
   // 4. Listen to WebRTC Call State & Incoming Calls
   useEffect(() => {
     const unsub = webrtcService.subscribeCallState((state) => {
@@ -438,6 +469,10 @@ function WorkspaceApp() {
   useEffect(() => {
     if (!profile?.uid || needsVerification) return;
     const unsub = webrtcService.listenForIncomingCalls(profile.uid, (call) => {
+      if (blockedUidSetRef.current.has(call.callerId)) {
+        webrtcService.declineCall(call.id, 'user_declined');
+        return;
+      }
       if (webrtcService.getCurrentState()) {
         webrtcService.declineCall(call.id, 'busy');
         return;
@@ -559,6 +594,10 @@ function WorkspaceApp() {
   const handleSendText = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if ((!activeChat && !activeGroup) || !profile || !draftText.trim() || sendingMessage) return;
+    if (activeChat && isActivePartnerBlocked) {
+      showToast('Unblock this contact to send messages');
+      return;
+    }
 
     const textToSend = draftText;
     const replySnapshot = replyTo;
@@ -587,6 +626,15 @@ function WorkspaceApp() {
           replyTo: replySnapshot,
         });
       }
+    } catch (err) {
+      setDraftText(textToSend);
+      setReplyTo(replySnapshot);
+      const msg = err instanceof Error ? err.message : '';
+      showToast(
+        msg.toLowerCase().includes('permission')
+          ? 'Message could not be delivered (blocked or restricted)'
+          : 'Failed to send message. Please try again.'
+      );
     } finally {
       setSendingMessage(false);
       // Ensure focus remains intact after async completion
@@ -599,6 +647,10 @@ function WorkspaceApp() {
     const targetId = activeChat ? activeChat.chatId : activeGroup?.groupId;
     if (!file || !targetId || !profile) return;
     e.target.value = '';
+    if (activeChat && isActivePartnerBlocked) {
+      showToast('Unblock this contact to share files');
+      return;
+    }
 
     setUploadingFile(true);
     try {
@@ -926,6 +978,10 @@ function WorkspaceApp() {
   // WebRTC Audio & Video Calling Handlers
   const handleStartCall = async (callType: CallType) => {
     if (!activePartner || !profile) return;
+    if (isActivePartnerBlocked) {
+      showToast(`Unblock ${activePartner.displayName} to place a call`);
+      return;
+    }
     try {
       await webrtcService.startCall({
         receiverId: activePartner.uid,
@@ -937,7 +993,54 @@ function WorkspaceApp() {
       });
     } catch (err) {
       console.error('Failed to start call:', err);
-      showToast(err instanceof Error ? err.message : 'Could not start call. Check microphone/camera permissions.');
+      const msg = err instanceof Error ? err.message : '';
+      showToast(
+        msg.toLowerCase().includes('permission')
+          ? 'Could not start call. You may be blocked by this user.'
+          : msg || 'Could not start call. Check microphone/camera permissions.'
+      );
+    }
+  };
+
+  const handleConfirmBlockToggle = async () => {
+    if (!profile || !blockTarget || blockingBusy) return;
+    setBlockingBusy(true);
+    try {
+      if (blockTarget.isBlocked) {
+        await unblockUser(profile.uid, blockTarget.uid);
+        showToast(`Unblocked ${blockTarget.displayName}`);
+      } else {
+        await blockUser({
+          ownerId: profile.uid,
+          target: {
+            uid: blockTarget.uid,
+            handle: blockTarget.handle,
+            displayName: blockTarget.displayName,
+            avatarColor: blockTarget.avatarColor,
+          },
+        });
+        showToast(`Blocked ${blockTarget.displayName}`);
+      }
+      setBlockTarget(null);
+    } catch (err) {
+      console.error('Failed to update block status:', err);
+      showToast('Could not update block status. Check permissions.');
+    } finally {
+      setBlockingBusy(false);
+    }
+  };
+
+  const handleUnblockByUid = async (blockedUid: string, displayName: string) => {
+    if (!profile || blockingBusy) return;
+    setBlockingBusy(true);
+    try {
+      await unblockUser(profile.uid, blockedUid);
+      showToast(`Unblocked ${displayName}`);
+    } catch (err) {
+      console.error('Failed to unblock user:', err);
+      showToast('Could not unblock user. Check permissions.');
+    } finally {
+      setBlockingBusy(false);
     }
   };
 
@@ -1373,6 +1476,55 @@ function WorkspaceApp() {
                   </button>
                 </form>
 
+                {/* Blocked Users Management */}
+                <div className="pt-3 border-t border-neutral-200 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-semibold text-[#111B21] flex items-center gap-1.5">
+                      <Ban className="w-3.5 h-3.5 text-red-600" />
+                      <span>Blocked Users ({blockedUsers.length})</span>
+                    </p>
+                  </div>
+                  {blockedUsers.length === 0 ? (
+                    <p className="text-[11px] text-neutral-500">
+                      You have not blocked any contacts.
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                      {blockedUsers.map((entry) => (
+                        <div
+                          key={entry.blockedUid}
+                          className="flex items-center justify-between gap-2 p-2 rounded-lg bg-[#F8FAF9] border border-neutral-200"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <div
+                              className="w-7 h-7 rounded-full text-white text-[10px] font-bold flex items-center justify-center shrink-0"
+                              style={{ backgroundColor: entry.avatarColor || '#374151' }}
+                            >
+                              {entry.blockedName.slice(0, 2).toUpperCase()}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-[#111B21] truncate">
+                                {entry.blockedName}
+                              </p>
+                              <p className="text-[10px] text-neutral-500 truncate">
+                                @{entry.blockedHandle}
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={blockingBusy}
+                            onClick={() => handleUnblockByUid(entry.blockedUid, entry.blockedName)}
+                            className="px-2.5 py-1 text-[11px] font-semibold text-[#008069] bg-white border border-[#008069]/30 hover:bg-emerald-50 rounded-md transition-colors shrink-0 cursor-pointer disabled:opacity-50"
+                          >
+                            Unblock
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
                 <div className="pt-3 border-t border-neutral-200 space-y-2">
                   <button
                     type="button"
@@ -1409,49 +1561,81 @@ function WorkspaceApp() {
                   </button>
                 </div>
               ) : (
-                filteredContacts.map((contact) => (
-                  <div
-                    key={contact.contactUid}
-                    className="px-4 py-3 flex items-center gap-3 hover:bg-[#F5F6F6] transition-colors"
-                  >
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleStartChatWithPerson({
-                          uid: contact.contactUid,
-                          handle: contact.contactHandle,
-                          displayName: contact.nickname || contact.contactName,
-                          avatarColor: contact.avatarColor,
-                        })
-                      }
-                      className="flex-1 flex items-center gap-3 min-w-0 text-left cursor-pointer"
+                filteredContacts.map((contact) => {
+                  const isContactBlocked = blockedUidSet.has(contact.contactUid);
+                  const displayName = contact.nickname || contact.contactName;
+                  return (
+                    <div
+                      key={contact.contactUid}
+                      className="px-4 py-3 flex items-center gap-3 hover:bg-[#F5F6F6] transition-colors"
                     >
-                      <div
-                        className="w-11 h-11 rounded-full text-white text-xs font-bold flex items-center justify-center shrink-0"
-                        style={{ backgroundColor: contact.avatarColor }}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleStartChatWithPerson({
+                            uid: contact.contactUid,
+                            handle: contact.contactHandle,
+                            displayName,
+                            avatarColor: contact.avatarColor,
+                          })
+                        }
+                        className="flex-1 flex items-center gap-3 min-w-0 text-left cursor-pointer"
                       >
-                        {(contact.nickname || contact.contactName).slice(0, 2).toUpperCase()}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-semibold text-[#111B21] truncate">
-                          {contact.nickname || contact.contactName}
-                        </p>
-                        <p className="text-xs text-neutral-500 truncate">
-                          @{contact.contactHandle} · {contact.about || 'Available'}
-                        </p>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => deleteSavedContact(profile.uid, contact.contactUid)}
-                      title="Remove contact"
-                      aria-label="Remove contact"
-                      className="p-2 text-neutral-400 hover:text-red-600 rounded-lg hover:bg-red-50 transition-colors cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))
+                        <div
+                          className="w-11 h-11 rounded-full text-white text-xs font-bold flex items-center justify-center shrink-0"
+                          style={{ backgroundColor: contact.avatarColor }}
+                        >
+                          {displayName.slice(0, 2).toUpperCase()}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <p className="text-sm font-semibold text-[#111B21] truncate">
+                              {displayName}
+                            </p>
+                            {isContactBlocked && (
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-red-100 text-red-700 uppercase tracking-wider shrink-0">
+                                Blocked
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-neutral-500 truncate">
+                            @{contact.contactHandle} · {contact.about || 'Available'}
+                          </p>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBlockTarget({
+                            uid: contact.contactUid,
+                            handle: contact.contactHandle,
+                            displayName,
+                            avatarColor: contact.avatarColor,
+                            isBlocked: isContactBlocked,
+                          })
+                        }
+                        title={isContactBlocked ? 'Unblock contact' : 'Block contact'}
+                        aria-label={isContactBlocked ? 'Unblock contact' : 'Block contact'}
+                        className={`p-2 rounded-lg transition-colors cursor-pointer ${
+                          isContactBlocked
+                            ? 'text-red-600 bg-red-50 hover:bg-red-100'
+                            : 'text-neutral-400 hover:text-red-600 hover:bg-red-50'
+                        }`}
+                      >
+                        <Ban className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteSavedContact(profile.uid, contact.contactUid)}
+                        title="Remove contact"
+                        aria-label="Remove contact"
+                        className="p-2 text-neutral-400 hover:text-red-600 rounded-lg hover:bg-red-50 transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })
               )
             ) : sidebarTab === 'groups' ? (
               filteredGroups.length === 0 ? (
@@ -1639,6 +1823,7 @@ function WorkspaceApp() {
                   const partner = getPartnerFromChat(chat, profile.uid, contacts);
                   const isSelected = chat.chatId === selectedChatId;
                   const isLastFromMe = chat.lastSenderId === profile.uid;
+                  const isPartnerBlocked = blockedUidSet.has(partner.uid);
 
                   return (
                     <button
@@ -1664,9 +1849,16 @@ function WorkspaceApp() {
 
                       <div className="min-w-0 flex-1">
                         <div className="flex items-baseline justify-between gap-2">
-                          <p className="text-sm font-semibold text-[#111B21] truncate">
-                            {partner.displayName}
-                          </p>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <p className="text-sm font-semibold text-[#111B21] truncate">
+                              {partner.displayName}
+                            </p>
+                            {isPartnerBlocked && (
+                              <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-red-100 text-red-700 uppercase tracking-wider shrink-0">
+                                Blocked
+                              </span>
+                            )}
+                          </div>
                           <span
                             className={`text-[11px] tabular-nums shrink-0 ${
                               partner.unreadCount > 0
@@ -1868,13 +2060,22 @@ function WorkspaceApp() {
                   </div>
 
                   <div className="min-w-0">
-                    <h2 className="text-sm font-bold text-[#111B21] truncate">
-                      {activeGroup ? activeGroup.name : activePartner?.displayName}
-                    </h2>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <h2 className="text-sm font-bold text-[#111B21] truncate">
+                        {activeGroup ? activeGroup.name : activePartner?.displayName}
+                      </h2>
+                      {activePartner && isActivePartnerBlocked && (
+                        <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-red-100 text-red-700 uppercase tracking-wider shrink-0">
+                          Blocked
+                        </span>
+                      )}
+                    </div>
                     <p className="text-[11px] sm:text-xs text-neutral-500 truncate">
                       {activeGroup
                         ? `${activeGroup.memberIds.length} members · Group`
-                        : `@${activePartner?.handle} · Direct Conversation`}
+                        : isActivePartnerBlocked
+                          ? `@${activePartner?.handle} · Blocked`
+                          : `@${activePartner?.handle} · Direct Conversation`}
                     </p>
                   </div>
                 </div>
@@ -1886,18 +2087,26 @@ function WorkspaceApp() {
                       <button
                         type="button"
                         onClick={() => handleStartCall('audio')}
-                        title="Start Voice Call"
+                        title={isActivePartnerBlocked ? 'Unblock to call' : 'Start Voice Call'}
                         aria-label="Start Voice Call"
-                        className="p-2 text-neutral-600 hover:text-[#008069] hover:bg-neutral-200/70 rounded-lg transition-colors cursor-pointer"
+                        className={`p-2 rounded-lg transition-colors cursor-pointer ${
+                          isActivePartnerBlocked
+                            ? 'text-neutral-400 hover:bg-neutral-200/50'
+                            : 'text-neutral-600 hover:text-[#008069] hover:bg-neutral-200/70'
+                        }`}
                       >
                         <Phone className="w-4 h-4" />
                       </button>
                       <button
                         type="button"
                         onClick={() => handleStartCall('video')}
-                        title="Start Video Call"
+                        title={isActivePartnerBlocked ? 'Unblock to video call' : 'Start Video Call'}
                         aria-label="Start Video Call"
-                        className="p-2 text-neutral-600 hover:text-[#008069] hover:bg-neutral-200/70 rounded-lg transition-colors cursor-pointer"
+                        className={`p-2 rounded-lg transition-colors cursor-pointer ${
+                          isActivePartnerBlocked
+                            ? 'text-neutral-400 hover:bg-neutral-200/50'
+                            : 'text-neutral-600 hover:text-[#008069] hover:bg-neutral-200/70'
+                        }`}
                       >
                         <Video className="w-4 h-4" />
                       </button>
@@ -1963,7 +2172,7 @@ function WorkspaceApp() {
                     </button>
 
                     {chatMenuOpen && (
-                      <div className="absolute right-0 mt-1 w-44 bg-white rounded-xl shadow-lg border border-neutral-200 py-1.5 z-40 text-xs">
+                      <div className="absolute right-0 mt-1 w-48 bg-white rounded-xl shadow-lg border border-neutral-200 py-1.5 z-40 text-xs">
                         <button
                           type="button"
                           onClick={handleExportChat}
@@ -1972,6 +2181,36 @@ function WorkspaceApp() {
                           <Download className="w-4 h-4 text-[#008069]" />
                           <span>Export Chat</span>
                         </button>
+                        {activePartner && (
+                          <>
+                            <div className="my-1 border-t border-neutral-100" />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setChatMenuOpen(false);
+                                setBlockTarget({
+                                  uid: activePartner.uid,
+                                  handle: activePartner.handle,
+                                  displayName: activePartner.displayName,
+                                  avatarColor: activePartner.avatarColor,
+                                  isBlocked: isActivePartnerBlocked,
+                                });
+                              }}
+                              className={`w-full px-3.5 py-2 text-left flex items-center gap-2.5 cursor-pointer transition-colors ${
+                                isActivePartnerBlocked
+                                  ? 'text-[#008069] hover:bg-emerald-50'
+                                  : 'text-red-600 hover:bg-red-50'
+                              }`}
+                            >
+                              <Ban className="w-4 h-4 shrink-0" />
+                              <span className="truncate">
+                                {isActivePartnerBlocked
+                                  ? `Unblock ${activePartner.displayName}`
+                                  : `Block ${activePartner.displayName}`}
+                              </span>
+                            </button>
+                          </>
+                        )}
                         <div className="my-1 border-t border-neutral-100" />
                         <button
                           type="button"
@@ -2237,11 +2476,36 @@ function WorkspaceApp() {
                 </div>
               )}
 
-              {/* Message & Data Packet Composer Bar */}
-              <form
-                onSubmit={handleSendText}
-                className="px-2.5 sm:px-5 py-2 sm:py-3 bg-[#F0F2F5] border-t border-neutral-200 flex items-end gap-2 sm:gap-2.5 shrink-0"
-              >
+              {/* Message & Data Packet Composer Bar (or Blocked Banner) */}
+              {activeChat && activePartner && isActivePartnerBlocked ? (
+                <div className="px-4 sm:px-6 py-3 bg-[#F0F2F5] border-t border-neutral-200 flex items-center justify-between gap-3 shrink-0">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-full bg-red-100 text-red-600 flex items-center justify-center shrink-0">
+                      <Ban className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[#111B21] truncate">
+                        You blocked {activePartner.displayName}
+                      </p>
+                      <p className="text-[11px] text-neutral-500 truncate">
+                        Unblock to send messages or place calls.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={blockingBusy}
+                    onClick={() => handleUnblockByUid(activePartner.uid, activePartner.displayName)}
+                    className="px-3.5 py-2 bg-[#008069] hover:bg-[#006D59] text-white text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                  >
+                    Unblock
+                  </button>
+                </div>
+              ) : (
+                <form
+                  onSubmit={handleSendText}
+                  className="px-2.5 sm:px-5 py-2 sm:py-3 bg-[#F0F2F5] border-t border-neutral-200 flex items-end gap-2 sm:gap-2.5 shrink-0"
+                >
                 {/* Hidden file input for all media and document types */}
                 <input
                   ref={fileInputRef}
@@ -2346,6 +2610,7 @@ function WorkspaceApp() {
                   <span className="hidden sm:inline">Send</span>
                 </button>
               </form>
+              )}
             </>
           )}
         </main>
@@ -2602,6 +2867,64 @@ function WorkspaceApp() {
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>Clear Chat</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Block / Unblock User Confirmation Modal */}
+      {blockTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-neutral-200 space-y-4">
+            <div
+              className={`w-10 h-10 rounded-full flex items-center justify-center ${
+                blockTarget.isBlocked
+                  ? 'bg-emerald-100 text-[#008069]'
+                  : 'bg-red-100 text-red-600'
+              }`}
+            >
+              <Ban className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-base font-bold text-[#111B21]">
+                {blockTarget.isBlocked
+                  ? `Unblock ${blockTarget.displayName}?`
+                  : `Block ${blockTarget.displayName}?`}
+              </h3>
+              <p className="mt-1 text-xs text-neutral-500 leading-relaxed">
+                {blockTarget.isBlocked
+                  ? `You and ${blockTarget.displayName} (@${blockTarget.handle}) will be able to message and call each other again.`
+                  : `Blocked contacts (@${blockTarget.handle}) will no longer be able to call you or send you messages. You can unblock them anytime from Chat Options or Settings.`}
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                disabled={blockingBusy}
+                onClick={() => setBlockTarget(null)}
+                className="px-4 py-2 text-xs font-semibold text-neutral-700 bg-neutral-100 hover:bg-neutral-200 rounded-lg cursor-pointer transition-colors disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={blockingBusy}
+                onClick={handleConfirmBlockToggle}
+                className={`px-4 py-2 text-xs font-semibold text-white rounded-lg cursor-pointer transition-colors inline-flex items-center gap-1.5 disabled:opacity-50 ${
+                  blockTarget.isBlocked
+                    ? 'bg-[#008069] hover:bg-[#006D59]'
+                    : 'bg-red-600 hover:bg-red-700'
+                }`}
+              >
+                <Ban className="w-3.5 h-3.5" />
+                <span>
+                  {blockingBusy
+                    ? 'Updating...'
+                    : blockTarget.isBlocked
+                      ? 'Unblock'
+                      : 'Block'}
+                </span>
               </button>
             </div>
           </div>
