@@ -9,6 +9,7 @@ import {
   FileText,
   Film,
   Image as ImageIcon,
+  Link2,
   Music,
 } from 'lucide-react';
 import { DataPacket, MessageKind } from '../types/chat';
@@ -21,9 +22,23 @@ interface DataPacketCardProps {
 export function DataPacketCard({ kind, packet }: DataPacketCardProps) {
   const [copied, setCopied] = useState(false);
 
+  const isWebLink =
+    packet.category === 'Web Link' &&
+    Boolean(packet.fieldOneValue && /^https?:\/\//i.test(packet.fieldOneValue));
+  const linkUrl = isWebLink ? packet.fieldOneValue! : '';
+  const linkHost = (() => {
+    if (!linkUrl) return '';
+    try {
+      return new URL(linkUrl).hostname;
+    } catch {
+      return '';
+    }
+  })();
+
   const isDirectFile =
-    packet.fieldOneLabel === 'File URL' ||
-    (packet.fieldOneValue && packet.fieldOneValue.startsWith('http'));
+    !isWebLink &&
+    (packet.fieldOneLabel === 'File URL' ||
+      Boolean(packet.fieldOneValue && packet.fieldOneValue.startsWith('http')));
   const fileUrl = isDirectFile ? packet.fieldOneValue! : '';
   const mime = packet.fileMimeType?.toLowerCase() || '';
   const fname = packet.fileName?.toLowerCase() || packet.title.toLowerCase();
@@ -33,6 +48,9 @@ export function DataPacketCard({ kind, packet }: DataPacketCardProps) {
   const isAudio = mime.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac)$/i.test(fname);
 
   const serializeForClipboard = (): string => {
+    if (linkUrl) {
+      return linkUrl;
+    }
     if (fileUrl) {
       return fileUrl;
     }
@@ -124,7 +142,9 @@ export function DataPacketCard({ kind, packet }: DataPacketCardProps) {
     URL.revokeObjectURL(url);
   };
 
-  const Icon = isImage
+  const Icon = isWebLink
+    ? Link2
+    : isImage
     ? ImageIcon
     : isVideo
     ? Film
@@ -149,7 +169,7 @@ export function DataPacketCard({ kind, packet }: DataPacketCardProps) {
               {packet.fileName || packet.title}
             </p>
             <p className="text-[11px] text-neutral-500 truncate">
-              {packet.category}
+              {isWebLink ? (linkHost ? `Web Link · ${linkHost}` : 'Web Link') : packet.category}
               {packet.fieldTwoLabel === 'Size' && packet.fieldTwoValue ? ` · ${packet.fieldTwoValue}` : ''}
               {packet.codeLanguage ? ` · ${packet.codeLanguage}` : ''}
             </p>
@@ -160,26 +180,54 @@ export function DataPacketCard({ kind, packet }: DataPacketCardProps) {
           <button
             type="button"
             onClick={handleCopy}
-            title={fileUrl ? 'Copy Link' : 'Copy Data'}
+            title={linkUrl || fileUrl ? 'Copy Link' : 'Copy Data'}
             className="px-2 py-1 text-[11px] font-medium text-neutral-700 hover:bg-neutral-200/70 rounded transition-colors inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
           >
             {copied ? <Check className="w-3 h-3 text-[#008069]" /> : <Copy className="w-3 h-3" />}
-            <span>{copied ? 'Copied' : fileUrl ? 'Link' : 'Copy'}</span>
+            <span>{copied ? 'Copied' : linkUrl || fileUrl ? 'Link' : 'Copy'}</span>
           </button>
-          <button
-            type="button"
-            onClick={handleDownload}
-            title="Download or open"
-            className="px-2.5 py-1 text-[11px] font-medium text-[#008069] hover:bg-[#008069]/10 rounded transition-colors inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-          >
-            {fileUrl ? <ExternalLink className="w-3 h-3" /> : <Download className="w-3 h-3" />}
-            <span>{fileUrl ? 'Open' : 'Save'}</span>
-          </button>
+          {isWebLink ? (
+            <a
+              href={linkUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Open link in new tab"
+              className="px-2.5 py-1 text-[11px] font-semibold bg-[#008069] hover:bg-[#006D59] text-white rounded transition-colors inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            >
+              <ExternalLink className="w-3 h-3" />
+              <span>Open</span>
+            </a>
+          ) : (
+            <button
+              type="button"
+              onClick={handleDownload}
+              title="Download or open"
+              className="px-2.5 py-1 text-[11px] font-medium text-[#008069] hover:bg-[#008069]/10 rounded transition-colors inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            >
+              {fileUrl ? <ExternalLink className="w-3 h-3" /> : <Download className="w-3 h-3" />}
+              <span>{fileUrl ? 'Open' : 'Save'}</span>
+            </button>
+          )}
         </div>
       </div>
 
       {/* Body / Preview */}
-      {isDirectFile && fileUrl ? (
+      {isWebLink ? (
+        <a
+          href={linkUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="block p-3 bg-white hover:bg-[#F8FAF9] transition-colors space-y-1.5 group/link"
+        >
+          <p className="text-xs font-mono text-[#0284C7] group-hover/link:underline break-all flex items-center gap-1.5">
+            <ExternalLink className="w-3.5 h-3.5 shrink-0 text-[#008069]" />
+            <span>{linkUrl}</span>
+          </p>
+          {packet.fieldTwoValue && (
+            <p className="text-xs text-neutral-600 break-words">{packet.fieldTwoValue}</p>
+          )}
+        </a>
+      ) : isDirectFile && fileUrl ? (
         <div>
           {isImage && (
             <div className="p-2 bg-neutral-900/90 flex items-center justify-center">
