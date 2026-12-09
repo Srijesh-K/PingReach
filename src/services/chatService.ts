@@ -1323,6 +1323,41 @@ export async function deleteGroupMessageForEveryone(
   }
 }
 
+export async function editSentMessage(params: {
+  collectionName: 'chats' | 'groups';
+  targetId: string;
+  message: ChatMessage | GroupMessage;
+  uid: string;
+  newText: string;
+}): Promise<void> {
+  if (params.message.senderId !== params.uid) {
+    throw new Error('You can only edit your own messages.');
+  }
+  if (params.message.isDeletedForEveryone) {
+    throw new Error('Cannot edit a deleted message.');
+  }
+  const cleanText = clampString(params.newText, VALIDATION_RULES.MESSAGE_TEXT_MAX);
+  if (!cleanText) {
+    throw new Error('Message cannot be empty.');
+  }
+  if (cleanText === params.message.text.trim()) {
+    return;
+  }
+
+  const path = `${params.collectionName}/${params.targetId}/messages/${params.message.id}`;
+  const now = serverTimestamp();
+  try {
+    await updateDoc(doc(db, params.collectionName, params.targetId, 'messages', params.message.id), {
+      text: cleanText,
+      isEdited: true,
+      editedAt: now,
+      updatedAt: now,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function setTypingStatus(params: {
   collectionName: 'chats' | 'groups';
   targetId: string;
