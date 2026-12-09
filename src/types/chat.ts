@@ -155,6 +155,8 @@ export interface ChatMessage {
   reactions?: Record<string, string>;
   deletedFor?: string[];
   isDeletedForEveryone?: boolean;
+  isEdited?: boolean;
+  editedAt?: Timestamp | null;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
 }
@@ -193,6 +195,8 @@ export interface GroupMessage {
   reactions?: Record<string, string>;
   deletedFor?: string[];
   isDeletedForEveryone?: boolean;
+  isEdited?: boolean;
+  editedAt?: Timestamp | null;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
 }
