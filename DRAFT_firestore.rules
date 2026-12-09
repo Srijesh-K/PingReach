@@ -207,6 +207,7 @@ service cloud.firestore {
           'chatId', 'senderId', 'recipientId', 'senderName',
           'kind', 'text', 'deliveryStatus', 'starredBySender', 'starredByRecipient',
           'replyToText', 'replyToSender', 'dataPacket', 'reactions', 'deletedFor', 'isDeletedForEveryone',
+          'isEdited', 'editedAt',
           'createdAt', 'updatedAt'
         ]) &&
         (data.senderId == request.auth.uid || data.recipientId == request.auth.uid) &&
@@ -226,6 +227,8 @@ service cloud.firestore {
         (!('reactions' in data) || data.reactions is map) &&
         (!('deletedFor' in data) || data.deletedFor is list) &&
         (!('isDeletedForEveryone' in data) || data.isDeletedForEveryone is bool) &&
+        (!('isEdited' in data) || data.isEdited is bool) &&
+        (!('editedAt' in data) || data.editedAt is timestamp) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -272,7 +275,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'groupId', 'senderId', 'senderName', 'senderColor',
           'kind', 'text', 'replyToText', 'replyToSender', 'dataPacket', 'reactions',
-          'deletedFor', 'isDeletedForEveryone', 'createdAt', 'updatedAt'
+          'deletedFor', 'isDeletedForEveryone', 'isEdited', 'editedAt', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.groupId) &&
         isValidId(data.senderId) &&
@@ -286,6 +289,8 @@ service cloud.firestore {
         (!('reactions' in data) || data.reactions is map) &&
         (!('deletedFor' in data) || data.deletedFor is list) &&
         (!('isDeletedForEveryone' in data) || data.isDeletedForEveryone is bool) &&
+        (!('isEdited' in data) || data.isEdited is bool) &&
+        (!('editedAt' in data) || data.editedAt is timestamp) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -651,7 +656,7 @@ service cloud.firestore {
           incoming().recipientId == existing().recipientId &&
           incoming().senderName == existing().senderName &&
           incoming().kind == existing().kind &&
-          (incoming().text == existing().text || (request.auth.uid == existing().senderId && incoming().isDeletedForEveryone == true)) &&
+          (incoming().text == existing().text || (request.auth.uid == existing().senderId && (incoming().isDeletedForEveryone == true || incoming().isEdited == true))) &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time && (
             // Action 1: MarkMessageRead (Recipient Only — Terminal State Locking 'sent' -> 'read')
@@ -684,6 +689,14 @@ service cloud.firestore {
               request.auth.uid == existing().senderId &&
               incoming().isDeletedForEveryone == true &&
               incoming().diff(existing()).affectedKeys().hasOnly(['isDeletedForEveryone', 'text', 'reactions', 'updatedAt'])
+            ) ||
+            // Action 7: EditMessage (Sender Only)
+            (
+              request.auth.uid == existing().senderId &&
+              (!('isDeletedForEveryone' in existing()) || existing().isDeletedForEveryone == false) &&
+              incoming().isEdited == true &&
+              incoming().editedAt == request.time &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['text', 'isEdited', 'editedAt', 'updatedAt'])
             )
           ) &&
           isParentChatMember(chatId, request.auth.uid);
@@ -773,6 +786,7 @@ service cloud.firestore {
           isParentGroupMember(groupId, request.auth.uid) &&
           incoming().groupId == existing().groupId &&
           incoming().senderId == existing().senderId &&
+          (incoming().text == existing().text || request.auth.uid == existing().senderId) &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time;
 
