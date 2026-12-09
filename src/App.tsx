@@ -26,6 +26,7 @@ import {
   Paperclip,
   Pencil,
   Phone,
+  Plus,
   RefreshCw,
   Reply,
   Save,
@@ -157,6 +158,34 @@ function renderMessageTextWithLinks(text: string): React.ReactNode {
     }
     return <React.Fragment key={idx}>{part}</React.Fragment>;
   });
+}
+
+const QUICK_REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏'] as const;
+const EXTRA_REACTION_EMOJIS = [
+  '🔥', '👏', '🎉', '😍', '🤔', '😎',
+  '🤯', '💯', '✨', '🤝', '🙌', '🥳',
+  '😭', '👀', '💀', '🫡', '🫶', '⚡',
+  '💡', '🚀', '✅', '❌', '🥹', '💔',
+] as const;
+
+function extractFirstEmojiGrapheme(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  const SegmenterCtor = (
+    Intl as unknown as {
+      Segmenter?: new (
+        loc?: string,
+        opts?: { granularity: string }
+      ) => { segment: (s: string) => Iterable<{ segment: string }> };
+    }
+  ).Segmenter;
+  if (SegmenterCtor) {
+    const segmenter = new SegmenterCtor(undefined, { granularity: 'grapheme' });
+    for (const { segment } of segmenter.segment(trimmed)) {
+      if (segment.trim()) return segment;
+    }
+  }
+  return Array.from(trimmed)[0] || '';
 }
 
 function getPartnerFromChat(chat: DirectChat, myUid: string, contacts: ContactEntry[]) {
@@ -363,6 +392,16 @@ function WorkspaceApp() {
     message: ChatMessage | GroupMessage;
   } | null>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
+  const [showCustomEmojiPicker, setShowCustomEmojiPicker] = useState(false);
+  const [customEmojiInput, setCustomEmojiInput] = useState('');
+  const customEmojiInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!contextMenu) {
+      setShowCustomEmojiPicker(false);
+      setCustomEmojiInput('');
+    }
+  }, [contextMenu]);
 
   useEffect(() => {
     const handleContextMenuOutside = (e: MouseEvent) => {
@@ -1114,10 +1153,12 @@ function WorkspaceApp() {
   const handleMessageContextMenu = (e: React.MouseEvent, msg: ChatMessage | GroupMessage) => {
     e.preventDefault();
     e.stopPropagation();
-    const menuWidth = 240;
-    const menuHeight = 280;
-    const x = Math.min(e.clientX, window.innerWidth - menuWidth - 10);
-    const y = Math.min(e.clientY, window.innerHeight - menuHeight - 10);
+    const menuWidth = 272;
+    const menuHeight = 320;
+    const x = Math.max(10, Math.min(e.clientX, window.innerWidth - menuWidth - 10));
+    const y = Math.max(10, Math.min(e.clientY, window.innerHeight - menuHeight - 10));
+    setShowCustomEmojiPicker(false);
+    setCustomEmojiInput('');
     setContextMenu({ x, y, message: msg });
   };
 
@@ -3302,29 +3343,94 @@ function WorkspaceApp() {
         <div
           ref={contextMenuRef}
           style={{ top: contextMenu.y, left: contextMenu.x }}
-          className="fixed z-50 w-60 bg-white rounded-2xl shadow-2xl border border-neutral-200 py-1.5 text-xs select-none animate-in fade-in zoom-in-95 duration-100"
+          className="fixed z-50 w-[272px] max-h-[calc(100dvh-20px)] overflow-y-auto bg-white rounded-2xl shadow-2xl border border-neutral-200 py-1.5 text-xs select-none animate-in fade-in zoom-in-95 duration-100"
         >
-          {/* Reaction Buttons */}
-          <div className="px-2.5 py-2 mb-1 flex items-center justify-between gap-1 border-b border-neutral-100 bg-[#F8FAF9] rounded-t-xl">
-            {['👍', '❤️', '😂', '😮', '😢', '🙏'].map((emoji) => {
-              const isCurrentReaction =
-                contextMenu.message.reactions?.[profile.uid] === emoji;
-              return (
-                <button
-                  key={emoji}
-                  type="button"
-                  onClick={() => handleReactionClick(contextMenu.message, emoji)}
-                  className={`w-8 h-8 rounded-full flex items-center justify-center text-lg transition-transform hover:scale-125 cursor-pointer ${
-                    isCurrentReaction
-                      ? 'bg-[#008069]/20 ring-2 ring-[#008069]'
-                      : 'hover:bg-neutral-200/60'
-                  }`}
-                  title={`React ${emoji}`}
-                >
-                  {emoji}
-                </button>
-              );
-            })}
+          {/* Reaction Buttons + Device Emoji Picker Toggle */}
+          <div className="px-2 py-2 mb-1 border-b border-neutral-100 bg-[#F8FAF9] rounded-t-xl space-y-2">
+            <div className="flex items-center justify-between gap-0.5">
+              {QUICK_REACTION_EMOJIS.map((emoji) => {
+                const isCurrentReaction =
+                  contextMenu.message.reactions?.[profile.uid] === emoji;
+                return (
+                  <button
+                    key={emoji}
+                    type="button"
+                    onClick={() => handleReactionClick(contextMenu.message, emoji)}
+                    className={`w-8 h-8 rounded-full flex items-center justify-center text-lg transition-transform hover:scale-125 cursor-pointer ${
+                      isCurrentReaction
+                        ? 'bg-[#008069]/20 ring-2 ring-[#008069]'
+                        : 'hover:bg-neutral-200/60'
+                    }`}
+                    title={`React ${emoji}`}
+                  >
+                    {emoji}
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowCustomEmojiPicker((prev) => {
+                    const next = !prev;
+                    if (next) {
+                      window.setTimeout(() => customEmojiInputRef.current?.focus(), 0);
+                    }
+                    return next;
+                  });
+                }}
+                aria-label="Pick any emoji from your device"
+                title="More emojis / device keyboard"
+                className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                  showCustomEmojiPicker
+                    ? 'bg-[#008069] text-white'
+                    : 'bg-neutral-200/70 hover:bg-neutral-300/80 text-neutral-700'
+                }`}
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+            </div>
+
+            {showCustomEmojiPicker && (
+              <div className="pt-1.5 border-t border-neutral-200/80 space-y-2">
+                <input
+                  ref={customEmojiInputRef}
+                  type="text"
+                  value={customEmojiInput}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setCustomEmojiInput(val);
+                    const picked = extractFirstEmojiGrapheme(val);
+                    if (picked) {
+                      handleReactionClick(contextMenu.message, picked);
+                    }
+                  }}
+                  placeholder="Tap & pick any device emoji..."
+                  className="w-full px-2.5 py-1.5 text-xs bg-white border border-neutral-300 rounded-lg focus:outline-none focus:border-[#008069]"
+                />
+                <div className="grid grid-cols-6 gap-1 max-h-28 overflow-y-auto">
+                  {EXTRA_REACTION_EMOJIS.map((emoji) => {
+                    const isCurrentReaction =
+                      contextMenu.message.reactions?.[profile.uid] === emoji;
+                    return (
+                      <button
+                        key={emoji}
+                        type="button"
+                        onClick={() => handleReactionClick(contextMenu.message, emoji)}
+                        className={`w-8 h-8 rounded-lg flex items-center justify-center text-base transition-transform hover:scale-110 cursor-pointer ${
+                          isCurrentReaction
+                            ? 'bg-[#008069]/20 ring-1 ring-[#008069]'
+                            : 'hover:bg-neutral-200/70'
+                        }`}
+                        title={`React ${emoji}`}
+                      >
+                        {emoji}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           <button
