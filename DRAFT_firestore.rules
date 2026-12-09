@@ -117,6 +117,24 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidBlockedEntry(data) {
+      return isSignedIn() &&
+        data.keys().hasAll([
+          'ownerId', 'blockedUid', 'blockedHandle', 'blockedName', 'avatarColor', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'blockedUid', 'blockedHandle', 'blockedName', 'avatarColor', 'createdAt'
+        ]) &&
+        data.ownerId == request.auth.uid &&
+        isValidId(data.ownerId) &&
+        isValidId(data.blockedUid) &&
+        data.blockedUid != data.ownerId &&
+        isValidHandleId(data.blockedHandle) &&
+        data.blockedName is string && data.blockedName.size() >= 1 && data.blockedName.size() <= 60 &&
+        isValidHexColor(data.avatarColor) &&
+        data.createdAt is timestamp;
+    }
+
     function isValidDirectChat(data) {
       return isSignedIn() &&
         data.keys().hasAll([
@@ -297,6 +315,11 @@ service cloud.firestore {
       );
     }
 
+    function isEitherBlocked(uidA, uidB) {
+      return exists(/databases/$(database)/documents/users/$(uidA)/blocked/$(uidB)) ||
+        exists(/databases/$(database)/documents/users/$(uidB)/blocked/$(uidA));
+    }
+
     // -------------------------------------------------------------------------
     // 1. User Public Profile (Split Collection — Non-PII)
     // -------------------------------------------------------------------------
@@ -472,6 +495,38 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
+    // 5b. Blocked Users Subcollection
+    // -------------------------------------------------------------------------
+    match /users/{userId}/blocked/{blockedUid} {
+      allow get: if isVerified() &&
+        request.auth.uid == userId &&
+        isValidId(userId) &&
+        isValidId(blockedUid);
+
+      allow list: if isVerified() &&
+        request.auth.uid == userId &&
+        resource.data.ownerId == request.auth.uid;
+
+      allow create: if isVerified() &&
+        request.auth.uid == userId &&
+        isValidId(userId) &&
+        isValidId(blockedUid) &&
+        blockedUid != userId &&
+        isValidBlockedEntry(incoming()) &&
+        incoming().ownerId == userId &&
+        incoming().blockedUid == blockedUid &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/users/$(userId)/public/profile);
+
+      allow update: if false;
+
+      allow delete: if isVerified() &&
+        request.auth.uid == userId &&
+        isValidId(userId) &&
+        isValidId(blockedUid);
+    }
+
+    // -------------------------------------------------------------------------
     // 6. Direct 1-to-1 Chats
     // -------------------------------------------------------------------------
     match /chats/{chatId} {
@@ -572,6 +627,7 @@ service cloud.firestore {
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
           isParentChatPair(chatId, request.auth.uid, incoming().recipientId) &&
+          !isEitherBlocked(request.auth.uid, incoming().recipientId) &&
           getAfter(/databases/$(database)/documents/chats/$(chatId)).data.lastSenderId == request.auth.uid &&
           getAfter(/databases/$(database)/documents/chats/$(chatId)).data.updatedAt == request.time;
 
@@ -711,7 +767,8 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
         request.resource.data.callerId == request.auth.uid &&
         request.resource.data.receiverId != request.auth.uid &&
-        request.resource.data.callType in ['audio', 'video'];
+        request.resource.data.callType in ['audio', 'video'] &&
+        !isEitherBlocked(request.auth.uid, request.resource.data.receiverId);
 
       allow update: if isSignedIn() && (
         resource.data.callerId == request.auth.uid ||
