@@ -50,14 +50,15 @@ export function VoiceNotePlayer({ audioUrl, durationLabel, isMine }: VoiceNotePl
   const waveformRef = useRef<HTMLDivElement | null>(null);
   const instanceIdRef = useRef<string>(`${Date.now()}-${Math.random()}`);
 
+  const isExpiredLegacyUrl = audioUrl.includes('tmpfiles.org');
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const [hasError, setHasError] = useState(false);
+  const [hasError, setHasError] = useState(isExpiredLegacyUrl);
   const [speedIndex, setSpeedIndex] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(() => parseDurationLabel(durationLabel));
   const [resolvedSrc, setResolvedSrc] = useState<string>(() =>
-    audioUrl.startsWith('firestore-media://') ? '' : audioUrl
+    isExpiredLegacyUrl || audioUrl.startsWith('firestore-media://') ? '' : audioUrl
   );
 
   const bars = useMemo(() => buildWaveformBars(audioUrl, 30), [audioUrl]);
@@ -65,6 +66,11 @@ export function VoiceNotePlayer({ audioUrl, durationLabel, isMine }: VoiceNotePl
 
   useEffect(() => {
     let cancelled = false;
+    if (isExpiredLegacyUrl) {
+      setResolvedSrc('');
+      setHasError(true);
+      return;
+    }
     if (!audioUrl.startsWith('firestore-media://')) {
       setResolvedSrc(audioUrl);
       return;
@@ -88,7 +94,7 @@ export function VoiceNotePlayer({ audioUrl, durationLabel, isMine }: VoiceNotePl
     return () => {
       cancelled = true;
     };
-  }, [audioUrl]);
+  }, [audioUrl, isExpiredLegacyUrl]);
 
   useEffect(() => {
     const onOtherVoicePlay = (e: Event) => {
@@ -111,6 +117,10 @@ export function VoiceNotePlayer({ audioUrl, durationLabel, isMine }: VoiceNotePl
 
   const togglePlay = async (e: React.MouseEvent) => {
     e.stopPropagation();
+    if (isExpiredLegacyUrl) {
+      setHasError(true);
+      return;
+    }
     const audio = audioRef.current;
     if (!audio) return;
 
