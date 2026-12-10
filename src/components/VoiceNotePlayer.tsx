@@ -179,7 +179,9 @@ export function VoiceNotePlayer({ audioUrl, durationLabel, isMine }: VoiceNotePl
     const rect = el.getBoundingClientRect();
     const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
     const targetTime = ratio * effectiveDuration;
-    audio.currentTime = targetTime;
+    if (audio.readyState >= 1) {
+      audio.currentTime = targetTime;
+    }
     setCurrentTime(targetTime);
   };
 

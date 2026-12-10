@@ -1,28 +1,23 @@
 /**
  * Cross-browser voice note recording helper.
- * Captures microphone audio via Web Audio API and encodes it as
- * 16 kHz, 16-bit mono PCM WAV so every browser and mobile device
- * (Chrome, Safari/iOS, Firefox, Edge) can play and scrub it reliably.
+ * Uses native MediaRecorder as primary capture (never relies on ScriptProcessorNode
+ * dead-graph routing), tracks live mic amplitude via AnalyserNode, and converts
+ * recorded audio to 16 kHz, 16-bit mono PCM WAV when <= 4.5 MB so every browser
+ * and mobile OS (Chrome, Safari/iOS, Firefox, Edge) can play and scrub it reliably.
  */
 
 const TARGET_SAMPLE_RATE = 16000;
+const MAX_WAV_BYTES = 4.5 * 1024 * 1024;
 
-export interface ActiveVoiceCapture {
-  stop: (cancelled: boolean) => Promise<Blob | null>;
+export interface AudioInputOption {
+  deviceId: string;
+  label: string;
 }
 
-function mergeFloat32Chunks(chunks: Float32Array[]): Float32Array {
-  let totalLength = 0;
-  for (const c of chunks) {
-    totalLength += c.length;
-  }
-  const merged = new Float32Array(totalLength);
-  let offset = 0;
-  for (const c of chunks) {
-    merged.set(c, offset);
-    offset += c.length;
-  }
-  return merged;
+export interface ActiveVoiceCapture {
+  micLabel: string;
+  deviceId: string;
+  stop: (cancelled: boolean) => Promise<{ blob: Blob; mime: string; ext: string } | null>;
 }
 
 function downsampleLinear(
@@ -53,12 +48,27 @@ function writeAscii(view: DataView, offset: number, text: string): void {
   }
 }
 
-export function encodeWavBlob(
-  chunks: Float32Array[],
+function mixAudioBufferToMono(audioBuffer: AudioBuffer): Float32Array {
+  const len = audioBuffer.length;
+  const numChannels = audioBuffer.numberOfChannels;
+  if (numChannels === 1) {
+    return audioBuffer.getChannelData(0);
+  }
+  const mixed = new Float32Array(len);
+  for (let ch = 0; ch < numChannels; ch++) {
+    const chData = audioBuffer.getChannelData(ch);
+    for (let i = 0; i < len; i++) {
+      mixed[i] += chData[i] / numChannels;
+    }
+  }
+  return mixed;
+}
+
+export function encodeWavFromMonoSamples(
+  samples: Float32Array,
   inputSampleRate: number
 ): { blob: Blob; peak: number } {
-  const merged = mergeFloat32Chunks(chunks);
-  const resampled = downsampleLinear(merged, inputSampleRate, TARGET_SAMPLE_RATE);
+  const resampled = downsampleLinear(samples, inputSampleRate, TARGET_SAMPLE_RATE);
 
   let peak = 0;
   for (let i = 0; i < resampled.length; i++) {
@@ -80,8 +90,8 @@ export function encodeWavBlob(
   view.setUint32(4, 36 + dataByteLength, true);
   writeAscii(view, 8, 'WAVE');
   writeAscii(view, 12, 'fmt ');
-  view.setUint32(16, 16, true); // PCM header size
-  view.setUint16(20, 1, true); // PCM format
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
   view.setUint16(22, numChannels, true);
   view.setUint32(24, sampleRate, true);
   view.setUint32(28, (sampleRate * numChannels * bitsPerSample) / 8, true);
@@ -104,96 +114,194 @@ export function encodeWavBlob(
   };
 }
 
-/**
- * Starts microphone capture and returns a controller that stops and encodes a WAV file.
- * Accepts a pre-created AudioContext (created synchronously inside the click handler for Safari).
- */
-export async function startWavVoiceCapture(params: {
-  audioContext: AudioContext;
+export async function listAudioInputDevices(): Promise<AudioInputOption[]> {
+  if (!navigator.mediaDevices?.enumerateDevices) return [];
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    return devices
+      .filter((d) => d.kind === 'audioinput')
+      .map((d, idx) => ({
+        deviceId: d.deviceId,
+        label: d.label || `Microphone ${idx + 1}`,
+      }));
+  } catch {
+    return [];
+  }
+}
+
+export async function startVoiceCapture(params: {
+  deviceId?: string;
+  audioContext?: AudioContext | null;
   onLevel?: (level: number) => void;
 }): Promise<ActiveVoiceCapture> {
+  if (typeof MediaRecorder === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+    throw new Error('Voice recording is not supported in this browser.');
+  }
+
+  const { deviceId, audioContext, onLevel } = params;
   let stream: MediaStream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: true,
-        autoGainControl: true,
-      },
+      audio: deviceId ? { deviceId: { exact: deviceId } } : true,
     });
-  } catch {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (err) {
+    if (deviceId) {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } else {
+      throw err;
+    }
   }
 
-  const { audioContext, onLevel } = params;
-  if (audioContext.state === 'suspended') {
-    await audioContext.resume().catch(() => {});
-  }
+  const audioTrack = stream.getAudioTracks()[0];
+  const micLabel = audioTrack?.label || 'Default Microphone';
+  const activeDeviceId = audioTrack?.getSettings?.().deviceId || '';
 
-  const source = audioContext.createMediaStreamSource(stream);
-  const processor = audioContext.createScriptProcessor(4096, 1, 1);
-  const silentGain = audioContext.createGain();
-  silentGain.gain.value = 0;
+  const preferredTypes = [
+    { mime: 'audio/webm;codecs=opus', ext: 'webm' },
+    { mime: 'audio/webm', ext: 'webm' },
+    { mime: 'audio/mp4', ext: 'm4a' },
+    { mime: 'audio/ogg;codecs=opus', ext: 'ogg' },
+  ];
+  const supported = preferredTypes.find((t) => MediaRecorder.isTypeSupported(t.mime));
+  const recorder = supported
+    ? new MediaRecorder(stream, { mimeType: supported.mime })
+    : new MediaRecorder(stream);
 
-  const pcmChunks: Float32Array[] = [];
-  let stopped = false;
+  const resolvedMime = (recorder.mimeType || supported?.mime || 'audio/webm').split(';')[0];
+  const resolvedExt =
+    supported?.ext ||
+    (resolvedMime.includes('mp4') ? 'm4a' : resolvedMime.includes('ogg') ? 'ogg' : 'webm');
 
-  processor.onaudioprocess = (event) => {
-    if (stopped) return;
-    const input = event.inputBuffer.getChannelData(0);
-    const copy = new Float32Array(input.length);
-    copy.set(input);
-    pcmChunks.push(copy);
-
-    if (onLevel) {
-      let sumSq = 0;
-      for (let i = 0; i < copy.length; i++) {
-        sumSq += copy[i] * copy[i];
-      }
-      const rms = Math.sqrt(sumSq / copy.length);
-      onLevel(Math.min(1, rms * 5));
+  const chunks: Blob[] = [];
+  recorder.ondataavailable = (event) => {
+    if (event.data && event.data.size > 0) {
+      chunks.push(event.data);
     }
   };
 
-  source.connect(processor);
-  processor.connect(silentGain);
-  silentGain.connect(audioContext.destination);
+  // Optional live level meter via AnalyserNode (does not alter MediaRecorder stream)
+  let sourceNode: MediaStreamAudioSourceNode | null = null;
+  let analyserNode: AnalyserNode | null = null;
+  let levelTimer: number | null = null;
+  let maxObservedLevel = 0;
 
-  const sampleRate = audioContext.sampleRate || 48000;
+  if (audioContext && onLevel) {
+    try {
+      if (audioContext.state === 'suspended') {
+        await audioContext.resume().catch(() => {});
+      }
+      sourceNode = audioContext.createMediaStreamSource(stream);
+      analyserNode = audioContext.createAnalyser();
+      analyserNode.fftSize = 1024;
+      sourceNode.connect(analyserNode);
+
+      const timeData = new Uint8Array(analyserNode.fftSize);
+      levelTimer = window.setInterval(() => {
+        if (!analyserNode) return;
+        analyserNode.getByteTimeDomainData(timeData);
+        let peakDev = 0;
+        for (let i = 0; i < timeData.length; i++) {
+          const dev = Math.abs((timeData[i] - 128) / 128);
+          if (dev > peakDev) peakDev = dev;
+        }
+        if (peakDev > maxObservedLevel) maxObservedLevel = peakDev;
+        onLevel(Math.min(1, peakDev * 4));
+      }, 80);
+    } catch {
+      // Live meter is purely visual; recording continues even if Web Audio fails
+    }
+  }
+
+  const stopPromise = new Promise<Blob>((resolve) => {
+    recorder.onstop = () => {
+      resolve(new Blob(chunks, { type: resolvedMime }));
+    };
+  });
+
+  // Start without a timeslice so the container header & duration remain intact
+  recorder.start();
+
+  let finalized = false;
 
   return {
-    stop: async (cancelled: boolean): Promise<Blob | null> => {
-      if (stopped) return null;
-      stopped = true;
+    micLabel,
+    deviceId: activeDeviceId,
+    stop: async (cancelled: boolean) => {
+      if (finalized) return null;
+      finalized = true;
 
+      if (levelTimer !== null) {
+        window.clearInterval(levelTimer);
+        levelTimer = null;
+      }
       try {
-        processor.disconnect();
+        sourceNode?.disconnect();
       } catch {}
       try {
-        source.disconnect();
+        analyserNode?.disconnect();
       } catch {}
-      try {
-        silentGain.disconnect();
-      } catch {}
+
+      if (recorder.state !== 'inactive') {
+        try {
+          recorder.stop();
+        } catch {}
+      }
+
+      const rawBlob = await stopPromise;
+
       stream.getTracks().forEach((track) => {
         try {
           track.stop();
         } catch {}
       });
-      try {
-        if (audioContext.state !== 'closed') {
-          await audioContext.close();
-        }
-      } catch {}
 
-      if (cancelled || pcmChunks.length === 0) {
+      if (audioContext && audioContext.state !== 'closed') {
+        audioContext.close().catch(() => {});
+      }
+
+      if (cancelled || rawBlob.size === 0) {
         return null;
       }
 
-      const { blob, peak } = encodeWavBlob(pcmChunks, sampleRate);
-      if (blob.size <= 44 || peak < 0.00001) {
-        throw new Error('No sound detected from your microphone. Check mic permissions or unmute your mic.');
+      // Decode via AudioContext to validate non-silent capture and normalize to universal 16kHz WAV
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+
+      if (AudioCtx) {
+        let decodeCtx: AudioContext | null = null;
+        try {
+          decodeCtx = new AudioCtx();
+          const arrayBuf = await rawBlob.arrayBuffer();
+          const decoded = await decodeCtx.decodeAudioData(arrayBuf);
+          const mono = mixAudioBufferToMono(decoded);
+          const { blob: wavBlob, peak } = encodeWavFromMonoSamples(mono, decoded.sampleRate);
+
+          if (peak < 0.00001 && maxObservedLevel < 0.0001) {
+            throw new Error(
+              `No sound captured from "${micLabel}". Check your mic/permissions or open boltinc.xyz in your main browser.`
+            );
+          }
+
+          if (wavBlob.size > 44 && wavBlob.size <= MAX_WAV_BYTES) {
+            return { blob: wavBlob, mime: 'audio/wav', ext: 'wav' };
+          }
+        } catch (decodeErr) {
+          if (
+            decodeErr instanceof Error &&
+            decodeErr.message.startsWith('No sound captured from')
+          ) {
+            throw decodeErr;
+          }
+          // Fall back to original MediaRecorder blob if decodeAudioData is unsupported
+        } finally {
+          if (decodeCtx && decodeCtx.state !== 'closed') {
+            decodeCtx.close().catch(() => {});
+          }
+        }
       }
-      return blob;
+
+      return { blob: rawBlob, mime: resolvedMime, ext: resolvedExt };
     },
   };
 }

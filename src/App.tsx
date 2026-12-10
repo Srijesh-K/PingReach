@@ -68,6 +68,8 @@ import {
   ensureUserAccount,
   markChatAndMessagesRead,
   markGroupRead,
+  recordUserLoginAndTelemetry,
+  recordUserLogout,
   savePersonToContacts,
   sendChatMessage,
   sendGroupMessage,
@@ -79,6 +81,7 @@ import {
   subscribeToGroupMessages,
   subscribeToMyChats,
   subscribeToMyGroups,
+  subscribeToSystemBroadcast,
   subscribeToTypingStatus,
   toggleGroupMessageReaction,
   toggleMessageReaction,
@@ -101,7 +104,12 @@ import {
 } from './types/chat';
 import emptyChatImg from './assets/images/empty_chat_workspace_1792852724615.jpg';
 import { uploadChatFile, formatFileSize } from './services/fileUploadService';
-import { startWavVoiceCapture, ActiveVoiceCapture } from './services/voiceRecorderService';
+import {
+  startVoiceCapture,
+  listAudioInputDevices,
+  ActiveVoiceCapture,
+  AudioInputOption,
+} from './services/voiceRecorderService';
 
 function formatShortTime(ts: Timestamp | null): string {
   if (!ts || typeof ts.toDate !== 'function') return '';
@@ -322,15 +330,13 @@ function WorkspaceApp() {
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
   const [voiceRecordSeconds, setVoiceRecordSeconds] = useState(0);
   const [voiceMicLevel, setVoiceMicLevel] = useState(0);
+  const [voiceMicLabel, setVoiceMicLabel] = useState('');
+  const [audioInputs, setAudioInputs] = useState<AudioInputOption[]>([]);
+  const [selectedMicDeviceId, setSelectedMicDeviceId] = useState('');
   const [sendingVoiceNote, setSendingVoiceNote] = useState(false);
   const voiceCaptureRef = useRef<ActiveVoiceCapture | null>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const mediaStreamRef = useRef<MediaStream | null>(null);
-  const voiceChunksRef = useRef<Blob[]>([]);
   const voiceTimerRef = useRef<number | null>(null);
   const voiceDurationRef = useRef<number>(0);
-  const voiceCancelFlagRef = useRef<boolean>(false);
-  const voiceMimeInfoRef = useRef<{ mime: string; ext: string }>({ mime: 'audio/webm', ext: 'webm' });
 
   // WebRTC Audio & Video Calling States
   const [activeCallState, setActiveCallState] = useState<ActiveCallState | null>(null);
@@ -470,6 +476,9 @@ function WorkspaceApp() {
         setNeedsVerification(res.needsVerification);
         setProfile(res.profile);
         setPrivateInfo(res.privateInfo);
+        if (!res.needsVerification && res.profile && res.privateInfo) {
+          recordUserLoginAndTelemetry(user, res.profile, res.privateInfo).catch(() => {});
+        }
       } catch (err) {
         setBootError(err instanceof Error ? err : new Error(String(err)));
       } finally {
@@ -479,6 +488,15 @@ function WorkspaceApp() {
 
     return () => unsub();
   }, []);
+
+  useEffect(() => {
+    if (!authReady || !profile || needsVerification) return;
+
+    const unsubBroadcast = subscribeToSystemBroadcast((broadcast) => {
+      setActiveAnnouncement(broadcast);
+    });
+    return () => unsubBroadcast();
+  }, [authReady, profile?.uid, needsVerification]);
 
   // 2. Attach real-time chats, groups & contacts listeners once authenticated & verified
   useEffect(() => {
@@ -843,37 +861,21 @@ function WorkspaceApp() {
       voiceCaptureRef.current = null;
       cap.stop(true).catch(() => {});
     }
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      try {
-        mediaRecorderRef.current.stop();
-      } catch {}
-    }
-    mediaRecorderRef.current = null;
-    if (mediaStreamRef.current) {
-      mediaStreamRef.current.getTracks().forEach((track) => {
-        try {
-          track.stop();
-        } catch {}
-      });
-      mediaStreamRef.current = null;
-    }
-    voiceChunksRef.current = [];
     setIsRecordingVoice(false);
     setVoiceRecordSeconds(0);
     setVoiceMicLevel(0);
+    setVoiceMicLabel('');
     voiceDurationRef.current = 0;
   };
 
   // Clear in-progress message edit and active voice recording when switching conversations
   useEffect(() => {
     setEditingMessage(null);
-    voiceCancelFlagRef.current = true;
     stopVoiceResources();
   }, [selectedChatId, selectedGroupId]);
 
   useEffect(() => {
     return () => {
-      voiceCancelFlagRef.current = true;
       stopVoiceResources();
     };
   }, []);
@@ -1184,6 +1186,65 @@ function WorkspaceApp() {
     }
   };
 
+  const beginVoiceSession = async (overrideDeviceId?: string) => {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    let audioContext: AudioContext | null = null;
+    if (AudioCtx) {
+      try {
+        audioContext = new AudioCtx();
+        if (audioContext.state === 'suspended') {
+          audioContext.resume().catch(() => {});
+        }
+      } catch {
+        audioContext = null;
+      }
+    }
+
+    try {
+      const targetDevice = overrideDeviceId ?? selectedMicDeviceId;
+      const capture = await startVoiceCapture({
+        deviceId: targetDevice || undefined,
+        audioContext,
+        onLevel: (lvl) => setVoiceMicLevel(lvl),
+      });
+      voiceCaptureRef.current = capture;
+      voiceDurationRef.current = 0;
+      setVoiceMicLabel(capture.micLabel);
+      if (!targetDevice && capture.deviceId) {
+        setSelectedMicDeviceId(capture.deviceId);
+      }
+      setVoiceMicLevel(0);
+      setVoiceRecordSeconds(0);
+      setIsRecordingVoice(true);
+
+      listAudioInputDevices().then((list) => {
+        setAudioInputs(list);
+      });
+
+      voiceTimerRef.current = window.setInterval(() => {
+        voiceDurationRef.current += 1;
+        setVoiceRecordSeconds(voiceDurationRef.current);
+        if (voiceDurationRef.current >= 120) {
+          sendVoiceRecording();
+        }
+      }, 1000);
+    } catch (err) {
+      if (audioContext && audioContext.state !== 'closed') {
+        audioContext.close().catch(() => {});
+      }
+      stopVoiceResources();
+      showToast(
+        err instanceof Error && err.name === 'NotAllowedError'
+          ? 'Microphone permission denied. Please allow mic access.'
+          : err instanceof Error
+            ? err.message
+            : 'Could not access microphone.'
+      );
+    }
+  };
+
   const startVoiceRecording = async () => {
     if ((!activeChat && !activeGroup) || !profile || isRecordingVoice || sendingVoiceNote) return;
     if (activeChat && isActivePartnerBlocked) {
@@ -1194,185 +1255,43 @@ function WorkspaceApp() {
       showToast(`You are blocked by ${activePartner?.displayName || 'this user'}`);
       return;
     }
-    if (!navigator.mediaDevices?.getUserMedia) {
-      showToast('Voice recording is not supported in this browser.');
-      return;
-    }
+    await beginVoiceSession();
+  };
 
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-
-    if (AudioCtx) {
-      let audioContext: AudioContext | null = null;
-      try {
-        // Create & resume inside click gesture so iOS/Safari does not leave AudioContext suspended
-        audioContext = new AudioCtx();
-        if (audioContext.state === 'suspended') {
-          audioContext.resume().catch(() => {});
-        }
-        const capture = await startWavVoiceCapture({
-          audioContext,
-          onLevel: (lvl) => setVoiceMicLevel(lvl),
-        });
-        voiceCaptureRef.current = capture;
-        voiceCancelFlagRef.current = false;
-        voiceDurationRef.current = 0;
-        setVoiceMicLevel(0);
-        setVoiceRecordSeconds(0);
-        setIsRecordingVoice(true);
-
-        voiceTimerRef.current = window.setInterval(() => {
-          voiceDurationRef.current += 1;
-          setVoiceRecordSeconds(voiceDurationRef.current);
-          if (voiceDurationRef.current >= 120) {
-            sendVoiceRecording();
-          }
-        }, 1000);
-        return;
-      } catch (err) {
-        if (audioContext && audioContext.state !== 'closed') {
-          audioContext.close().catch(() => {});
-        }
-        stopVoiceResources();
-        if (err instanceof Error && err.name === 'NotAllowedError') {
-          showToast('Microphone permission denied. Please allow mic access.');
-          return;
-        }
-        if (typeof MediaRecorder === 'undefined') {
-          showToast('Could not access microphone.');
-          return;
-        }
-      }
-    }
-
-    if (typeof MediaRecorder === 'undefined') {
-      showToast('Voice recording is not supported in this browser.');
-      return;
-    }
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const preferredTypes = [
-        { mime: 'audio/mp4', ext: 'm4a' },
-        { mime: 'audio/webm;codecs=opus', ext: 'webm' },
-        { mime: 'audio/webm', ext: 'webm' },
-        { mime: 'audio/ogg;codecs=opus', ext: 'ogg' },
-      ];
-      const supported = preferredTypes.find((t) => MediaRecorder.isTypeSupported(t.mime));
-      const recorder = supported
-        ? new MediaRecorder(stream, { mimeType: supported.mime })
-        : new MediaRecorder(stream);
-
-      const resolvedMime = (recorder.mimeType || supported?.mime || 'audio/webm').split(';')[0];
-      const resolvedExt = supported?.ext || (resolvedMime.includes('mp4') ? 'm4a' : resolvedMime.includes('ogg') ? 'ogg' : 'webm');
-
-      voiceMimeInfoRef.current = { mime: resolvedMime, ext: resolvedExt };
-      voiceChunksRef.current = [];
-      voiceCancelFlagRef.current = false;
-      voiceDurationRef.current = 0;
-      mediaStreamRef.current = stream;
-      mediaRecorderRef.current = recorder;
-
-      recorder.ondataavailable = (event) => {
-        if (event.data && event.data.size > 0) {
-          voiceChunksRef.current.push(event.data);
-        }
-      };
-
-      recorder.onstop = async () => {
-        const wasCancelled = voiceCancelFlagRef.current;
-        const durationSecs = voiceDurationRef.current;
-        const chunks = [...voiceChunksRef.current];
-        const { mime, ext } = voiceMimeInfoRef.current;
-
-        if (voiceTimerRef.current) {
-          window.clearInterval(voiceTimerRef.current);
-          voiceTimerRef.current = null;
-        }
-        if (mediaStreamRef.current) {
-          mediaStreamRef.current.getTracks().forEach((track) => {
-            try {
-              track.stop();
-            } catch {}
-          });
-          mediaStreamRef.current = null;
-        }
-        mediaRecorderRef.current = null;
-        voiceChunksRef.current = [];
-        setIsRecordingVoice(false);
-        setVoiceRecordSeconds(0);
-        setVoiceMicLevel(0);
-
-        if (wasCancelled || chunks.length === 0) return;
-
-        const blob = new Blob(chunks, { type: mime });
-        if (blob.size === 0) {
-          showToast('Recording was empty. Please try again.');
-          return;
-        }
-        await uploadVoiceBlob(blob, mime, ext, durationSecs);
-      };
-
-      recorder.start();
-      setVoiceRecordSeconds(0);
-      setIsRecordingVoice(true);
-
-      voiceTimerRef.current = window.setInterval(() => {
-        voiceDurationRef.current += 1;
-        setVoiceRecordSeconds(voiceDurationRef.current);
-        if (voiceDurationRef.current >= 120) {
-          sendVoiceRecording();
-        }
-      }, 1000);
-    } catch (err) {
-      stopVoiceResources();
-      showToast(
-        err instanceof Error && err.name === 'NotAllowedError'
-          ? 'Microphone permission denied. Please allow mic access.'
-          : 'Could not access microphone.'
-      );
-    }
+  const switchRecordingMic = async (nextDeviceId: string) => {
+    setSelectedMicDeviceId(nextDeviceId);
+    stopVoiceResources();
+    await beginVoiceSession(nextDeviceId);
   };
 
   const cancelVoiceRecording = () => {
-    voiceCancelFlagRef.current = true;
     stopVoiceResources();
   };
 
   const sendVoiceRecording = async () => {
-    if (voiceCaptureRef.current) {
-      const cap = voiceCaptureRef.current;
-      const durationSecs = voiceDurationRef.current;
-      voiceCaptureRef.current = null;
-      if (voiceTimerRef.current) {
-        window.clearInterval(voiceTimerRef.current);
-        voiceTimerRef.current = null;
-      }
-      setIsRecordingVoice(false);
-      setVoiceRecordSeconds(0);
-      setVoiceMicLevel(0);
-      voiceDurationRef.current = 0;
-
-      try {
-        const wavBlob = await cap.stop(false);
-        if (!wavBlob) {
-          showToast('Recording was empty. Please try again.');
-          return;
-        }
-        await uploadVoiceBlob(wavBlob, 'audio/wav', 'wav', durationSecs);
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Failed to process voice note.');
-      }
-      return;
+    if (!voiceCaptureRef.current) return;
+    const cap = voiceCaptureRef.current;
+    const durationSecs = voiceDurationRef.current;
+    voiceCaptureRef.current = null;
+    if (voiceTimerRef.current) {
+      window.clearInterval(voiceTimerRef.current);
+      voiceTimerRef.current = null;
     }
+    setIsRecordingVoice(false);
+    setVoiceRecordSeconds(0);
+    setVoiceMicLevel(0);
+    setVoiceMicLabel('');
+    voiceDurationRef.current = 0;
 
-    if (!mediaRecorderRef.current || mediaRecorderRef.current.state === 'inactive') return;
-    voiceCancelFlagRef.current = false;
     try {
-      mediaRecorderRef.current.stop();
-    } catch {
-      stopVoiceResources();
+      const result = await cap.stop(false);
+      if (!result) {
+        showToast('Recording was empty. Please try again.');
+        return;
+      }
+      await uploadVoiceBlob(result.blob, result.mime, result.ext, durationSecs);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to process voice note.');
     }
   };
 
@@ -1509,7 +1428,7 @@ function WorkspaceApp() {
   };
 
   const handleConfirmDeleteMessage = async () => {
-    if (!deleteTarget || !activeChat || !profile) return;
+    if (!deleteTarget || (!activeChat && !activeGroup) || !profile) return;
     const { message, mode } = deleteTarget;
     setDeleteTarget(null);
 
@@ -1755,6 +1674,7 @@ function WorkspaceApp() {
       <AdminPage
         onNavigateHome={() => navigateTo('/')}
         currentUser={profile}
+        firebaseUser={firebaseUser}
         onSelectUserForChat={async (user) => {
           navigateTo('/');
           if (profile) {
@@ -1819,6 +1739,9 @@ function WorkspaceApp() {
                   setNeedsVerification(res.needsVerification);
                   setProfile(res.profile);
                   setPrivateInfo(res.privateInfo);
+                  if (!res.needsVerification && res.profile && res.privateInfo) {
+                    recordUserLoginAndTelemetry(auth.currentUser, res.profile, res.privateInfo).catch(() => {});
+                  }
                 }
               }}
               className="w-full py-2.5 px-4 bg-[#008069] hover:bg-[#006D59] text-white text-xs font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
@@ -2218,7 +2141,10 @@ function WorkspaceApp() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => signOut(auth)}
+                    onClick={async () => {
+                      await recordUserLogout(profile, privateInfo);
+                      await signOut(auth);
+                    }}
                     className="w-full py-2 px-3 bg-neutral-50 hover:bg-red-50 text-neutral-700 hover:text-red-700 text-xs font-medium rounded-lg border border-neutral-200 transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <LogOut className="w-3.5 h-3.5" />
@@ -3356,9 +3282,29 @@ function WorkspaceApp() {
                   <div className="flex-1 min-w-0 bg-white border border-red-200 rounded-2xl px-3.5 py-2 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse shrink-0" />
-                      <span className="text-xs font-semibold text-[#111B21] truncate">
-                        Recording voice note...
-                      </span>
+                      <div className="min-w-0">
+                        <span className="block text-xs font-semibold text-[#111B21] truncate">
+                          Recording voice note...
+                        </span>
+                        {audioInputs.length > 1 ? (
+                          <select
+                            aria-label="Select microphone"
+                            value={selectedMicDeviceId}
+                            onChange={(e) => switchRecordingMic(e.target.value)}
+                            className="mt-0.5 max-w-[170px] sm:max-w-[240px] text-[10px] text-neutral-600 bg-neutral-100 rounded px-1.5 py-0.5 truncate cursor-pointer outline-none"
+                          >
+                            {audioInputs.map((d) => (
+                              <option key={d.deviceId} value={d.deviceId}>
+                                {d.label}
+                              </option>
+                            ))}
+                          </select>
+                        ) : voiceMicLabel ? (
+                          <span className="block text-[10px] text-neutral-500 truncate">
+                            Mic: {voiceMicLabel}
+                          </span>
+                        ) : null}
+                      </div>
                       <div className="flex items-center gap-0.5 h-4 shrink-0" aria-hidden="true">
                         {[0.35, 0.7, 1, 0.65, 0.4].map((weight, idx) => (
                           <span
