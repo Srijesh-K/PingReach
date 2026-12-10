@@ -10,6 +10,7 @@ import {
   Film,
   Image as ImageIcon,
   Link2,
+  Loader2,
   Mic,
   Music,
 } from 'lucide-react';
@@ -22,6 +23,7 @@ interface DataPacketCardProps {
 
 export function DataPacketCard({ kind, packet }: DataPacketCardProps) {
   const [copied, setCopied] = useState(false);
+  const [downloading, setDownloading] = useState(false);
 
   const isWebLink =
     packet.category === 'Web Link' &&
@@ -82,21 +84,45 @@ export function DataPacketCard({ kind, packet }: DataPacketCardProps) {
     }
   };
 
-  const handleDownload = () => {
+  const handleDownload = async () => {
+    const downloadNameBase =
+      packet.fileName ||
+      `${packet.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+
     if (fileUrl) {
-      const a = document.createElement('a');
-      a.href = fileUrl;
-      a.target = '_blank';
-      a.rel = 'noopener noreferrer';
-      a.download = packet.fileName || packet.title;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      return;
+      if (downloading) return;
+      setDownloading(true);
+      try {
+        const res = await fetch(fileUrl);
+        if (!res.ok) throw new Error(`Download failed (${res.status})`);
+        const blob = await res.blob();
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = packet.fileName || packet.title || 'download';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+        return;
+      } catch {
+        // Fallback if CORS blocks blob fetch: open direct attachment URL
+        const a = document.createElement('a');
+        a.href = fileUrl;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.download = packet.fileName || packet.title;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        return;
+      } finally {
+        setDownloading(false);
+      }
     }
 
     let content = packet.payloadBody || '';
-    let downloadName = packet.fileName || `${packet.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+    let downloadName = downloadNameBase;
     let fileMime = packet.fileMimeType || 'text/plain;charset=utf-8';
 
     if (kind === 'data_record') {
@@ -206,12 +232,17 @@ export function DataPacketCard({ kind, packet }: DataPacketCardProps) {
           ) : (
             <button
               type="button"
+              disabled={downloading}
               onClick={handleDownload}
-              title="Download or open"
-              className="px-2.5 py-1 text-[11px] font-medium text-[#008069] hover:bg-[#008069]/10 rounded transition-colors inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+              title={fileUrl ? 'Download to device' : 'Save file'}
+              className="px-2.5 py-1 text-[11px] font-medium text-[#008069] hover:bg-[#008069]/10 rounded transition-colors inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-50"
             >
-              {fileUrl ? <ExternalLink className="w-3 h-3" /> : <Download className="w-3 h-3" />}
-              <span>{fileUrl ? 'Open' : 'Save'}</span>
+              {downloading ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <Download className="w-3 h-3" />
+              )}
+              <span>{downloading ? 'Saving...' : fileUrl ? 'Download' : 'Save'}</span>
             </button>
           )}
         </div>
@@ -275,16 +306,19 @@ export function DataPacketCard({ kind, packet }: DataPacketCardProps) {
                   <p className="text-[11px] text-neutral-500">{packet.fieldTwoValue || packet.fileMimeType || 'File Attachment'}</p>
                 </div>
               </div>
-              <a
-                href={fileUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                download={packet.fileName || packet.title}
-                className="px-3 py-1.5 bg-[#008069] hover:bg-[#006D59] text-white text-xs font-semibold rounded-lg transition-colors inline-flex items-center gap-1.5 shrink-0"
+              <button
+                type="button"
+                disabled={downloading}
+                onClick={handleDownload}
+                className="px-3 py-1.5 bg-[#008069] hover:bg-[#006D59] text-white text-xs font-semibold rounded-lg transition-colors inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
               >
-                <Download className="w-3.5 h-3.5" />
-                <span>Download</span>
-              </a>
+                {downloading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                <span>{downloading ? 'Saving...' : 'Download'}</span>
+              </button>
             </div>
           )}
         </div>
