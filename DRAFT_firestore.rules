@@ -727,9 +727,13 @@ service cloud.firestore {
 
       // Direct Chat Typing Indicators Subcollection
       match /typing/{userId} {
-        allow get, list: if isVerified() &&
+        allow get: if isVerified() &&
           isValidId(chatId) &&
           isValidId(userId) &&
+          isParentChatMember(chatId, request.auth.uid);
+
+        allow list: if isVerified() &&
+          isValidId(chatId) &&
           isParentChatMember(chatId, request.auth.uid);
 
         allow create, update: if isVerified() &&
@@ -747,9 +751,13 @@ service cloud.firestore {
 
       // Direct Chat Chunked Media & Voice Notes Subcollection
       match /media/{mediaId} {
-        allow get, list: if isVerified() &&
+        allow get: if isVerified() &&
           isValidId(chatId) &&
           isValidId(mediaId) &&
+          isParentChatMember(chatId, request.auth.uid);
+
+        allow list: if isVerified() &&
+          isValidId(chatId) &&
           isParentChatMember(chatId, request.auth.uid);
 
         allow create: if isVerified() &&
@@ -761,7 +769,13 @@ service cloud.firestore {
         allow update, delete: if false;
 
         match /chunks/{chunkId} {
-          allow get, list: if isVerified() &&
+          allow get: if isVerified() &&
+            isValidId(chatId) &&
+            isValidId(mediaId) &&
+            isValidId(chunkId) &&
+            isParentChatMember(chatId, request.auth.uid);
+
+          allow list: if isVerified() &&
             isValidId(chatId) &&
             isValidId(mediaId) &&
             isParentChatMember(chatId, request.auth.uid);
@@ -848,9 +862,13 @@ service cloud.firestore {
 
       // Group Typing Indicators Subcollection
       match /typing/{userId} {
-        allow get, list: if isVerified() &&
+        allow get: if isVerified() &&
           isValidId(groupId) &&
           isValidId(userId) &&
+          isParentGroupMember(groupId, request.auth.uid);
+
+        allow list: if isVerified() &&
+          isValidId(groupId) &&
           isParentGroupMember(groupId, request.auth.uid);
 
         allow create, update: if isVerified() &&
@@ -868,9 +886,13 @@ service cloud.firestore {
 
       // Group Chunked Media & Voice Notes Subcollection
       match /media/{mediaId} {
-        allow get, list: if isVerified() &&
+        allow get: if isVerified() &&
           isValidId(groupId) &&
           isValidId(mediaId) &&
+          isParentGroupMember(groupId, request.auth.uid);
+
+        allow list: if isVerified() &&
+          isValidId(groupId) &&
           isParentGroupMember(groupId, request.auth.uid);
 
         allow create: if isVerified() &&
@@ -882,7 +904,13 @@ service cloud.firestore {
         allow update, delete: if false;
 
         match /chunks/{chunkId} {
-          allow get, list: if isVerified() &&
+          allow get: if isVerified() &&
+            isValidId(groupId) &&
+            isValidId(mediaId) &&
+            isValidId(chunkId) &&
+            isParentGroupMember(groupId, request.auth.uid);
+
+          allow list: if isVerified() &&
             isValidId(groupId) &&
             isValidId(mediaId) &&
             isParentGroupMember(groupId, request.auth.uid);
