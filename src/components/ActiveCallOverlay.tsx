@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Mic,
   MicOff,
@@ -9,6 +9,7 @@ import {
   Maximize2,
   SwitchCamera,
   Signal,
+  Volume2,
 } from 'lucide-react';
 import type { ActiveCallState } from '../types/call';
 import { webrtcService } from '../services/webrtcService';
@@ -25,23 +26,66 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [hasRemoteVideoFrame, setHasRemoteVideoFrame] = useState(false);
+  const [audioAutoplayBlocked, setAudioAutoplayBlocked] = useState(false);
 
-  // Attach local stream to local video element
+  // Attach local stream to local video element (re-binds on minimize/restore)
   useEffect(() => {
-    if (localVideoRef.current && callState.localStream) {
-      localVideoRef.current.srcObject = callState.localStream;
+    const el = localVideoRef.current;
+    if (el && callState.localStream) {
+      if (el.srcObject !== callState.localStream) {
+        el.srcObject = callState.localStream;
+      }
+      el.play().catch(() => {});
     }
-  }, [callState.localStream, callState.isVideoMuted]);
+  }, [callState.localStream, callState.isVideoMuted, callState.isMinimized, callState.callType]);
 
-  // Attach remote stream to remote video & audio elements
+  // Attach remote stream to remote video & audio elements (re-binds on minimize/restore & new tracks)
   useEffect(() => {
-    if (remoteVideoRef.current && callState.remoteStream) {
-      remoteVideoRef.current.srcObject = callState.remoteStream;
+    const videoEl = remoteVideoRef.current;
+    const audioEl = remoteAudioRef.current;
+    const stream = callState.remoteStream;
+
+    if (!stream || stream.getVideoTracks().length === 0) {
+      setHasRemoteVideoFrame(false);
     }
-    if (remoteAudioRef.current && callState.remoteStream) {
-      remoteAudioRef.current.srcObject = callState.remoteStream;
+
+    if (videoEl && stream) {
+      if (videoEl.srcObject !== stream) {
+        videoEl.srcObject = stream;
+      }
+      videoEl.play().catch(() => {});
     }
-  }, [callState.remoteStream]);
+
+    if (audioEl && stream) {
+      if (audioEl.srcObject !== stream) {
+        audioEl.srcObject = stream;
+      }
+      if (stream.getAudioTracks().length > 0) {
+        audioEl.muted = false;
+        audioEl.volume = 1;
+        audioEl
+          .play()
+          .then(() => setAudioAutoplayBlocked(false))
+          .catch(() => setAudioAutoplayBlocked(true));
+      }
+    }
+  }, [callState.remoteStream, callState.isMinimized, callState.callType, callState.status]);
+
+  const handleUnlockAudio = () => {
+    const audioEl = remoteAudioRef.current;
+    if (audioEl) {
+      audioEl.muted = false;
+      audioEl.volume = 1;
+      audioEl
+        .play()
+        .then(() => setAudioAutoplayBlocked(false))
+        .catch(() => {});
+    }
+    if (remoteVideoRef.current) {
+      remoteVideoRef.current.play().catch(() => {});
+    }
+  };
 
   const formatDuration = (seconds: number) => {
     const mins = Math.floor(seconds / 60);
@@ -51,15 +95,19 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
 
   const isVideoCall = callState.callType === 'video';
   const isConnected = callState.status === 'connected';
+  const iceState = callState.iceConnectionState;
+  const isPeerMediaReady = iceState === 'connected' || iceState === 'completed';
+  const isPeerFailed = iceState === 'failed' || callState.connectionState === 'failed';
+  const isPeerDisconnected = iceState === 'disconnected';
   const initial = (callState.remoteParticipant.name || 'U').charAt(0).toUpperCase();
 
-  // Hidden remote audio element to ensure audio always plays
+  // Keep remote audio element rendered offscreen (not display:none) so mobile/desktop browsers play cleanly
   const audioPlayback = (
     <audio
       ref={remoteAudioRef}
       autoPlay
       playsInline
-      className="hidden"
+      className="sr-only"
     />
   );
 
@@ -139,13 +187,27 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
               {callState.remoteParticipant.name}
             </h2>
             <div className="flex items-center gap-1.5 text-xs text-neutral-400">
-              <Signal className="w-3 h-3 text-emerald-400" />
+              <Signal
+                className={`w-3 h-3 ${
+                  isPeerFailed
+                    ? 'text-rose-400'
+                    : isPeerDisconnected
+                      ? 'text-amber-400'
+                      : 'text-emerald-400'
+                }`}
+              />
               <span>
-                {isConnected
-                  ? formatDuration(callState.durationSeconds)
-                  : callState.status === 'ringing'
-                  ? 'Calling through Internet...'
-                  : 'Connecting...'}
+                {!isConnected
+                  ? callState.status === 'ringing'
+                    ? 'Calling through Internet...'
+                    : 'Connecting...'
+                  : isPeerFailed
+                    ? 'Connection failed'
+                    : isPeerDisconnected
+                      ? 'Reconnecting...'
+                      : !isPeerMediaReady
+                        ? `Establishing audio/video (${formatDuration(callState.durationSeconds)})`
+                        : formatDuration(callState.durationSeconds)}
               </span>
             </div>
           </div>
@@ -165,18 +227,32 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
 
       {/* Center Main Stage */}
       <div className="relative flex-1 flex items-center justify-center overflow-hidden">
+        {audioAutoplayBlocked && (
+          <button
+            type="button"
+            onClick={handleUnlockAudio}
+            className="absolute top-4 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-xl flex items-center gap-2 cursor-pointer animate-bounce"
+          >
+            <Volume2 className="w-4 h-4" />
+            <span>Tap to enable call audio</span>
+          </button>
+        )}
+
         {isVideoCall ? (
           <div className="relative w-full h-full flex items-center justify-center bg-neutral-900">
-            {/* Remote Video Stream */}
+            {/* Remote Video Stream (muted here so remoteAudioRef handles audio uniformly) */}
             <video
               ref={remoteVideoRef}
               autoPlay
               playsInline
+              muted
+              onLoadedData={() => setHasRemoteVideoFrame(true)}
+              onPlaying={() => setHasRemoteVideoFrame(true)}
               className="w-full h-full object-cover md:object-contain"
             />
 
-            {/* Fallback if remote video is not streaming yet or audio only */}
-            {(!isConnected || !callState.remoteStream?.getVideoTracks().length) && (
+            {/* Fallback until remote peer connects and delivers video frames */}
+            {(!isConnected || !hasRemoteVideoFrame || !callState.remoteStream?.getVideoTracks().length) && (
               <div className="absolute inset-0 flex flex-col items-center justify-center bg-neutral-900/90 z-10">
                 <div className="relative flex items-center justify-center mb-4">
                   <div className="w-24 h-24 rounded-full bg-emerald-500/20 animate-ping absolute" />
@@ -189,7 +265,13 @@ export const ActiveCallOverlay: React.FC<ActiveCallOverlayProps> = ({
                 </div>
                 <h3 className="text-lg font-semibold">{callState.remoteParticipant.name}</h3>
                 <p className="text-sm text-neutral-400 mt-1">
-                  {isConnected ? 'Video paused or audio only' : 'Connecting video feed...'}
+                  {!isConnected
+                    ? 'Connecting video feed...'
+                    : isPeerFailed
+                      ? 'Peer connection failed — check network/firewall'
+                      : !isPeerMediaReady
+                        ? 'Connecting peer video & audio...'
+                        : 'Waiting for partner video...'}
                 </p>
               </div>
             )}

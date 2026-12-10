@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Phone, PhoneOff, Video } from 'lucide-react';
 import type { CallRecord } from '../types/call';
 import { soundService } from '../services/soundService';
@@ -14,20 +14,23 @@ export const IncomingCallModal: React.FC<IncomingCallModalProps> = ({
   onAccept,
   onDecline,
 }) => {
+  const onDeclineRef = useRef(onDecline);
+  onDeclineRef.current = onDecline;
+
   useEffect(() => {
     // Play incoming chime ringtone
     soundService.playIncomingRing();
 
     // Auto-decline if unanswered after 45 seconds
     const timeout = setTimeout(() => {
-      onDecline();
+      onDeclineRef.current();
     }, 45000);
 
     return () => {
       clearTimeout(timeout);
       soundService.stopAll();
     };
-  }, [onDecline]);
+  }, [incomingCall.id]);
 
   const isVideo = incomingCall.callType === 'video';
   const initial = (incomingCall.callerName || 'U').charAt(0).toUpperCase();

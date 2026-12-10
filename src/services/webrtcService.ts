@@ -27,8 +27,22 @@ const RTC_CONFIG: RTCConfiguration = {
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
     { urls: 'stun:stun2.l.google.com:19302' },
-    { urls: 'stun:stun3.l.google.com:19302' },
-    { urls: 'stun:stun4.l.google.com:19302' },
+    { urls: 'stun:openrelay.metered.ca:80' },
+    {
+      urls: 'turn:openrelay.metered.ca:80',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
+    {
+      urls: 'turn:openrelay.metered.ca:443',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
+    {
+      urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
   ],
   iceCandidatePoolSize: 10,
 };
@@ -68,6 +82,42 @@ class WebRtcService {
   public getCurrentState(): ActiveCallState | null {
     return this.currentState;
   }
+
+  private handleRemoteTrack = (event: RTCTrackEvent) => {
+    const existingTracks = this.remoteStream ? this.remoteStream.getTracks() : [];
+    const incomingTracks = event.streams?.[0]?.getTracks().length
+      ? event.streams[0].getTracks()
+      : [event.track];
+    const merged = [...existingTracks];
+    let added = false;
+
+    incomingTracks.forEach((track) => {
+      if (!merged.some((t) => t.id === track.id)) {
+        merged.push(track);
+        added = true;
+        track.onunmute = () => {
+          if (this.currentState && this.remoteStream) {
+            this.remoteStream = new MediaStream(this.remoteStream.getTracks());
+            this.notifyState({
+              ...this.currentState,
+              remoteStream: this.remoteStream,
+            });
+          }
+        };
+      }
+    });
+
+    if (added || !this.remoteStream) {
+      // Always emit a new MediaStream reference so React effects rebind srcObject reliably
+      this.remoteStream = new MediaStream(merged);
+      if (this.currentState) {
+        this.notifyState({
+          ...this.currentState,
+          remoteStream: this.remoteStream,
+        });
+      }
+    }
+  };
 
   /**
    * Request media stream from camera/microphone
@@ -142,21 +192,9 @@ class WebRtcService {
     });
 
     // Handle remote tracks
-    pc.ontrack = (event) => {
-      if (this.remoteStream && event.streams[0]) {
-        event.streams[0].getTracks().forEach((track) => {
-          if (!this.remoteStream?.getTracks().some((t) => t.id === track.id)) {
-            this.remoteStream?.addTrack(track);
-          }
-        });
-        if (this.currentState) {
-          this.notifyState({
-            ...this.currentState,
-            remoteStream: this.remoteStream,
-          });
-        }
-      }
-    };
+    pc.ontrack = this.handleRemoteTrack;
+
+    const hasVideo = localStream.getVideoTracks().length > 0;
 
     // 3. Create Call Document Reference
     const callRef = doc(collection(db, 'calls'));
@@ -178,13 +216,13 @@ class WebRtcService {
       localStream,
       remoteStream: this.remoteStream,
       isAudioMuted: false,
-      isVideoMuted: params.callType === 'audio',
+      isVideoMuted: !hasVideo,
       isSpeakerOn: true,
       isMinimized: false,
       durationSeconds: 0,
       connectionState: pc.connectionState,
       iceConnectionState: pc.iceConnectionState,
-      hasVideoInputDevices: params.callType === 'video',
+      hasVideoInputDevices: hasVideo,
     });
 
     // Play outgoing ringtone
@@ -269,6 +307,19 @@ class WebRtcService {
       throw createErr;
     }
 
+    // Queue remote ICE candidates that arrive before remoteDescription is set
+    const pendingRemoteCandidates: RTCIceCandidateInit[] = [];
+    const flushRemoteCandidates = async () => {
+      while (pendingRemoteCandidates.length > 0) {
+        const init = pendingRemoteCandidates.shift()!;
+        try {
+          await pc.addIceCandidate(new RTCIceCandidate(init));
+        } catch (err) {
+          console.error('Error flushing queued receiver ICE candidate:', err);
+        }
+      }
+    };
+
     // 6. Listen for answer and status changes on call doc
     this.activeCallDocUnsub = onSnapshot(callRef, async (snapshot) => {
       const data = snapshot.data();
@@ -281,20 +332,19 @@ class WebRtcService {
         return;
       }
 
-      if (data.status === 'connected' && pc.signalingState !== 'stable') {
-        if (data.answer && !pc.currentRemoteDescription) {
-          soundService.stopAll();
-          soundService.playConnectedChime();
-          const answerDesc = new RTCSessionDescription(data.answer);
-          await pc.setRemoteDescription(answerDesc);
-          this.startCallDurationTimer();
+      if (data.answer && !pc.currentRemoteDescription && pc.signalingState !== 'closed') {
+        soundService.stopAll();
+        soundService.playConnectedChime();
+        const answerDesc = new RTCSessionDescription(data.answer);
+        await pc.setRemoteDescription(answerDesc);
+        await flushRemoteCandidates();
+        this.startCallDurationTimer();
 
-          if (this.currentState) {
-            this.notifyState({
-              ...this.currentState,
-              status: 'connected',
-            });
-          }
+        if (this.currentState) {
+          this.notifyState({
+            ...this.currentState,
+            status: 'connected',
+          });
         }
       }
     }, (error) => {
@@ -307,15 +357,17 @@ class WebRtcService {
       snapshot.docChanges().forEach(async (change) => {
         if (change.type === 'added') {
           const candidateData = change.doc.data();
+          const candidateInit: RTCIceCandidateInit = {
+            candidate: candidateData.candidate,
+            sdpMid: candidateData.sdpMid,
+            sdpMLineIndex: candidateData.sdpMLineIndex,
+          };
+          if (!pc.remoteDescription) {
+            pendingRemoteCandidates.push(candidateInit);
+            return;
+          }
           try {
-            if (pc.remoteDescription) {
-              const candidate = new RTCIceCandidate({
-                candidate: candidateData.candidate,
-                sdpMid: candidateData.sdpMid,
-                sdpMLineIndex: candidateData.sdpMLineIndex,
-              });
-              await pc.addIceCandidate(candidate);
-            }
+            await pc.addIceCandidate(new RTCIceCandidate(candidateInit));
           } catch (err) {
             console.error('Error adding receiver ICE candidate:', err);
           }
@@ -355,21 +407,9 @@ class WebRtcService {
     });
 
     // Handle remote tracks
-    pc.ontrack = (event) => {
-      if (this.remoteStream && event.streams[0]) {
-        event.streams[0].getTracks().forEach((track) => {
-          if (!this.remoteStream?.getTracks().some((t) => t.id === track.id)) {
-            this.remoteStream?.addTrack(track);
-          }
-        });
-        if (this.currentState) {
-          this.notifyState({
-            ...this.currentState,
-            remoteStream: this.remoteStream,
-          });
-        }
-      }
-    };
+    pc.ontrack = this.handleRemoteTrack;
+
+    const hasVideo = localStream.getVideoTracks().length > 0;
 
     // Update active call state
     this.notifyState({
@@ -387,13 +427,13 @@ class WebRtcService {
       localStream,
       remoteStream: this.remoteStream,
       isAudioMuted: false,
-      isVideoMuted: callRecord.callType === 'audio',
+      isVideoMuted: !hasVideo,
       isSpeakerOn: true,
       isMinimized: false,
       durationSeconds: 0,
       connectionState: pc.connectionState,
       iceConnectionState: pc.iceConnectionState,
-      hasVideoInputDevices: callRecord.callType === 'video',
+      hasVideoInputDevices: hasVideo,
     });
 
     soundService.playConnectedChime();
@@ -467,6 +507,7 @@ class WebRtcService {
       snapshot.docChanges().forEach(async (change) => {
         if (change.type === 'added') {
           const candidateData = change.doc.data();
+          if (!pc.remoteDescription || pc.signalingState === 'closed') return;
           try {
             const candidate = new RTCIceCandidate({
               candidate: candidateData.candidate,
