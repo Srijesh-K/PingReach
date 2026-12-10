@@ -20,6 +20,7 @@ const CHUNK_CHAR_SIZE = 450_000;
 
 const resolvedUrlCache = new Map<string, { url: string; mimeType?: string; fileName?: string }>();
 const pendingResolutions = new Map<string, Promise<{ url: string; mimeType?: string; fileName?: string }>>();
+let storageBucketUnavailable = false;
 
 export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -102,7 +103,17 @@ async function uploadToFirestoreMedia(
     });
   }
 
-  await batch.commit();
+  try {
+    await batch.commit();
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'permission-denied') {
+      throw new Error(
+        'Firestore permission denied for media upload. Please deploy the latest firestore.rules.'
+      );
+    }
+    throw err;
+  }
   onProgress?.(100);
   return `${FIRESTORE_MEDIA_PREFIX}${scope}/${targetId}/${mediaId}`;
 }
@@ -118,6 +129,10 @@ export async function uploadChatFile(
   onProgress?: (percent: number) => void,
   scope: 'chats' | 'groups' = 'chats'
 ): Promise<string> {
+  if (storageBucketUnavailable) {
+    return await uploadToFirestoreMedia(file, chatId, scope, onProgress);
+  }
+
   const sanitizedName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
   const path = `chat_uploads/${chatId}/${Date.now()}_${sanitizedName}`;
   const storageRef = ref(storage, path);
@@ -146,6 +161,7 @@ export async function uploadChatFile(
     onProgress?.(100);
     return downloadUrl;
   } catch (storageError) {
+    storageBucketUnavailable = true;
     console.warn(
       'Firebase Storage unavailable, storing media directly in Firestore:',
       storageError
