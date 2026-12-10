@@ -53,6 +53,7 @@ import { NewGroupModal } from './components/NewGroupModal';
 import { ProfileDrawer } from './components/ProfileDrawer';
 import { IncomingCallModal } from './components/IncomingCallModal';
 import { ActiveCallOverlay } from './components/ActiveCallOverlay';
+import { VoiceNotePlayer } from './components/VoiceNotePlayer';
 import { webrtcService } from './services/webrtcService';
 import type { ActiveCallState, CallRecord, CallType } from './types/call';
 import {
@@ -2975,12 +2976,24 @@ function WorkspaceApp() {
                             </div>
                           )}
 
-                          {/* Primary Text or Deleted Message indicator */}
+                          {/* Primary Text, Voice Note, or Deleted Message indicator */}
                           {msg.isDeletedForEveryone ? (
                             <p className="text-sm italic text-neutral-500 inline-flex items-center gap-1.5 py-0.5 select-none">
                               <Ban className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
                               <span>{isMine ? 'You deleted this message' : 'This message was deleted'}</span>
                             </p>
+                          ) : msg.kind === 'file_packet' &&
+                            msg.dataPacket?.category === 'Voice Note' &&
+                            msg.dataPacket.fieldOneValue ? (
+                            <VoiceNotePlayer
+                              audioUrl={msg.dataPacket.fieldOneValue}
+                              durationLabel={
+                                msg.dataPacket.fieldTwoLabel === 'Duration'
+                                  ? msg.dataPacket.fieldTwoValue
+                                  : undefined
+                              }
+                              isMine={isMine}
+                            />
                           ) : (
                             <>
                               <p className="text-sm leading-relaxed whitespace-pre-wrap break-words">
