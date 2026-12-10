@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Check,
   Code2,
@@ -15,6 +15,7 @@ import {
   Music,
 } from 'lucide-react';
 import { DataPacket, MessageKind } from '../types/chat';
+import { resolveMediaUrl } from '../services/fileUploadService';
 
 interface DataPacketCardProps {
   kind: MessageKind;
@@ -41,8 +42,38 @@ export function DataPacketCard({ kind, packet }: DataPacketCardProps) {
   const isDirectFile =
     !isWebLink &&
     (packet.fieldOneLabel === 'File URL' ||
-      Boolean(packet.fieldOneValue && packet.fieldOneValue.startsWith('http')));
+      Boolean(
+        packet.fieldOneValue &&
+          (packet.fieldOneValue.startsWith('http') ||
+            packet.fieldOneValue.startsWith('firestore-media://'))
+      ));
   const fileUrl = isDirectFile ? packet.fieldOneValue! : '';
+  const isInternalMedia = fileUrl.startsWith('firestore-media://');
+  const [resolvedFileUrl, setResolvedFileUrl] = useState<string>(() =>
+    isInternalMedia ? '' : fileUrl
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!fileUrl) {
+      setResolvedFileUrl('');
+      return;
+    }
+    if (!isInternalMedia) {
+      setResolvedFileUrl(fileUrl);
+      return;
+    }
+    resolveMediaUrl(fileUrl)
+      .then((res) => {
+        if (!cancelled) setResolvedFileUrl(res.url);
+      })
+      .catch((err) => {
+        console.warn('Could not resolve media preview:', err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [fileUrl, isInternalMedia]);
   const mime = packet.fileMimeType?.toLowerCase() || '';
   const fname = packet.fileName?.toLowerCase() || packet.title.toLowerCase();
 
@@ -93,7 +124,8 @@ export function DataPacketCard({ kind, packet }: DataPacketCardProps) {
       if (downloading) return;
       setDownloading(true);
       try {
-        const res = await fetch(fileUrl);
+        const targetUrl = resolvedFileUrl || (await resolveMediaUrl(fileUrl)).url;
+        const res = await fetch(targetUrl);
         if (!res.ok) throw new Error(`Download failed (${res.status})`);
         const blob = await res.blob();
         const blobUrl = URL.createObjectURL(blob);
@@ -107,14 +139,16 @@ export function DataPacketCard({ kind, packet }: DataPacketCardProps) {
         return;
       } catch {
         // Fallback if CORS blocks blob fetch: open direct attachment URL
-        const a = document.createElement('a');
-        a.href = fileUrl;
-        a.target = '_blank';
-        a.rel = 'noopener noreferrer';
-        a.download = packet.fileName || packet.title;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
+        if (!isInternalMedia) {
+          const a = document.createElement('a');
+          a.href = fileUrl;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          a.download = packet.fileName || packet.title;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+        }
         return;
       } finally {
         setDownloading(false);
@@ -209,15 +243,17 @@ export function DataPacketCard({ kind, packet }: DataPacketCardProps) {
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={handleCopy}
-            title={linkUrl || fileUrl ? 'Copy Link' : 'Copy Data'}
-            className="px-2 py-1 text-[11px] font-medium text-neutral-700 hover:bg-neutral-200/70 rounded transition-colors inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-          >
-            {copied ? <Check className="w-3 h-3 text-[#008069]" /> : <Copy className="w-3 h-3" />}
-            <span>{copied ? 'Copied' : linkUrl || fileUrl ? 'Link' : 'Copy'}</span>
-          </button>
+          {!isInternalMedia && (
+            <button
+              type="button"
+              onClick={handleCopy}
+              title={linkUrl || fileUrl ? 'Copy Link' : 'Copy Data'}
+              className="px-2 py-1 text-[11px] font-medium text-neutral-700 hover:bg-neutral-200/70 rounded transition-colors inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            >
+              {copied ? <Check className="w-3 h-3 text-[#008069]" /> : <Copy className="w-3 h-3" />}
+              <span>{copied ? 'Copied' : linkUrl || fileUrl ? 'Link' : 'Copy'}</span>
+            </button>
+          )}
           {isWebLink ? (
             <a
               href={linkUrl}
@@ -267,33 +303,45 @@ export function DataPacketCard({ kind, packet }: DataPacketCardProps) {
       ) : isDirectFile && fileUrl ? (
         <div>
           {isImage && (
-            <div className="p-2 bg-neutral-900/90 flex items-center justify-center">
-              <a href={fileUrl} target="_blank" rel="noopener noreferrer" className="block max-w-full">
-                <img
-                  src={fileUrl}
-                  alt={packet.fileName || 'Image'}
-                  loading="lazy"
-                  className="max-h-80 w-auto max-w-full rounded-lg object-contain mx-auto hover:opacity-95 transition-opacity"
-                />
-              </a>
+            <div className="p-2 bg-neutral-900/90 flex items-center justify-center min-h-[120px]">
+              {resolvedFileUrl ? (
+                <a href={resolvedFileUrl} target="_blank" rel="noopener noreferrer" className="block max-w-full">
+                  <img
+                    src={resolvedFileUrl}
+                    alt={packet.fileName || 'Image'}
+                    loading="lazy"
+                    className="max-h-80 w-auto max-w-full rounded-lg object-contain mx-auto hover:opacity-95 transition-opacity"
+                  />
+                </a>
+              ) : (
+                <Loader2 className="w-5 h-5 animate-spin text-white/70" />
+              )}
             </div>
           )}
 
           {isVideo && (
-            <div className="p-2 bg-black flex items-center justify-center">
-              <video
-                controls
-                playsInline
-                preload="metadata"
-                src={fileUrl}
-                className="max-h-80 w-full rounded-lg"
-              />
+            <div className="p-2 bg-black flex items-center justify-center min-h-[120px]">
+              {resolvedFileUrl ? (
+                <video
+                  controls
+                  playsInline
+                  preload="metadata"
+                  src={resolvedFileUrl}
+                  className="max-h-80 w-full rounded-lg"
+                />
+              ) : (
+                <Loader2 className="w-5 h-5 animate-spin text-white/70" />
+              )}
             </div>
           )}
 
           {isAudio && (
             <div className="p-3.5 bg-neutral-100 flex items-center justify-center">
-              <audio controls src={fileUrl} className="w-full" />
+              {resolvedFileUrl ? (
+                <audio controls src={resolvedFileUrl} className="w-full" />
+              ) : (
+                <Loader2 className="w-4 h-4 animate-spin text-[#008069]" />
+              )}
             </div>
           )}
 
