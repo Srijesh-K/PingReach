@@ -55,6 +55,8 @@ import { ProfileDrawer } from './components/ProfileDrawer';
 import { IncomingCallModal } from './components/IncomingCallModal';
 import { ActiveCallOverlay } from './components/ActiveCallOverlay';
 import { VoiceNotePlayer } from './components/VoiceNotePlayer';
+import Dock from './components/reactbits/Dock';
+import SpotlightCard from './components/reactbits/SpotlightCard';
 import { webrtcService } from './services/webrtcService';
 import type { ActiveCallState, CallRecord, CallType } from './types/call';
 import {
@@ -2634,8 +2636,8 @@ function WorkspaceApp() {
                   </div>
                 </div>
 
-                <div
-                  className="p-4 rounded-xl bg-white border border-neutral-200 text-left space-y-2"
+                <SpotlightCard
+                  className="p-4 rounded-xl bg-white border border-neutral-200 text-left space-y-2 shadow-xs"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <p className="text-xs font-semibold text-[#111B21]">
@@ -2649,7 +2651,7 @@ function WorkspaceApp() {
                     or your Google email{' '}
                     <span className="font-mono text-[#111B21]">{privateInfo.email}</span>.
                   </p>
-                </div>
+                </SpotlightCard>
 
                 <div
                   className="flex items-center justify-center gap-3"
@@ -2681,6 +2683,40 @@ function WorkspaceApp() {
                     )}
                     <span>{copiedOwnId ? 'Copied Connect ID' : 'Copy My Connect ID'}</span>
                   </button>
+                </div>
+
+                <div
+                  className="flex justify-center pt-1"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <Dock
+                    items={[
+                      {
+                        id: 'dock-new-chat',
+                        label: 'New Chat',
+                        icon: <MessageSquarePlus className="w-4 h-4" />,
+                        onClick: () => setShowNewChatModal(true),
+                      },
+                      {
+                        id: 'dock-new-group',
+                        label: 'New Group',
+                        icon: <Users className="w-4 h-4" />,
+                        onClick: () => setShowNewGroupModal(true),
+                      },
+                      {
+                        id: 'dock-copy-id',
+                        label: 'Copy Connect ID',
+                        icon: <Copy className="w-4 h-4" />,
+                        onClick: handleCopyConnectCard,
+                      },
+                      {
+                        id: 'dock-settings',
+                        label: 'Profile & Settings',
+                        icon: <Settings className="w-4 h-4" />,
+                        onClick: () => setShowProfileDrawer(true),
+                      },
+                    ]}
+                  />
                 </div>
               </motion.div>
             </div>

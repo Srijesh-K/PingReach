@@ -18,11 +18,18 @@ import {
   ShieldCheck,
   Smartphone,
   Sparkles,
+  Users,
   Video,
   Zap,
 } from 'lucide-react';
 import { auth, FIREBASE_PROJECT_ID, googleProvider } from '../firebase';
 import authHeroImg from '../assets/images/auth_hero_communication_1792852725005.jpg';
+import emptyChatImg from '../assets/images/empty_chat_workspace_1792852724615.jpg';
+import CircularCarousel, { CircularCarouselItem } from './reactbits/CircularCarousel';
+import BlurText from './reactbits/BlurText';
+import SpotlightCard from './reactbits/SpotlightCard';
+import Magnet from './reactbits/Magnet';
+import Dock from './reactbits/Dock';
 
 export interface AuthScreenProps {
   onOpenAdmin?: () => void;
@@ -38,6 +45,53 @@ export function AuthScreen({ onOpenAdmin }: AuthScreenProps = {}) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [emailProviderDisabled, setEmailProviderDisabled] = useState(false);
   const [heroBroken, setHeroBroken] = useState(false);
+
+  const carouselItems: CircularCarouselItem[] = [
+    {
+      alt: 'WhatsConnect live correspondence desk',
+      src: authHeroImg,
+      title: 'Instant Messaging',
+      subtitle: 'Live sync, read receipts & typing',
+    },
+    {
+      alt: 'Voice Note Waveform Studio',
+      title: 'Voice Notes',
+      subtitle: 'Record crisp audio with inline waveform & 2x playback',
+      badge: 'Audio',
+      gradient: 'linear-gradient(135deg, #064e3b 0%, #008069 55%, #10b981 100%)',
+      icon: <Mic className="w-6 h-6 text-white" />,
+    },
+    {
+      alt: 'HD Video & Audio Calls',
+      title: 'HD Video Calls',
+      subtitle: 'Real-time WebRTC calls across desktop & mobile',
+      badge: 'WebRTC',
+      gradient: 'linear-gradient(135deg, #0f172a 0%, #065f46 60%, #059669 100%)',
+      icon: <Video className="w-6 h-6 text-emerald-300" />,
+    },
+    {
+      alt: 'Workspace correspondence card',
+      src: emptyChatImg,
+      title: 'Clean Workspace',
+      subtitle: 'Zero clutter, built for speed',
+    },
+    {
+      alt: 'Structured Data Packets',
+      title: 'Data Packets',
+      subtitle: 'Send JSON, SQL, links & files right in chat',
+      badge: 'Transfer',
+      gradient: 'linear-gradient(135deg, #0B3B31 0%, #0F766E 60%, #14B8A6 100%)',
+      icon: <Database className="w-6 h-6 text-teal-100" />,
+    },
+    {
+      alt: 'Group Channels & Security',
+      title: 'Groups & Privacy',
+      subtitle: 'SHA-256 contact isolation & group channels',
+      badge: 'Encrypted Auth',
+      gradient: 'linear-gradient(135deg, #111827 0%, #064e3b 55%, #047857 100%)',
+      icon: <Users className="w-6 h-6 text-emerald-200" />,
+    },
+  ];
 
   const handleGoogleContinue = async () => {
     setBusy(true);
@@ -218,7 +272,7 @@ export function AuthScreen({ onOpenAdmin }: AuthScreenProps = {}) {
               className="text-3xl sm:text-4xl lg:text-[2.75rem] font-bold tracking-tight text-[#111B21] leading-[1.15]"
               style={{ textWrap: 'balance' } as React.CSSProperties}
             >
-              Connect &amp; chat instantly.
+              <BlurText text="Connect & chat instantly." animateBy="words" direction="top" delay={85} />
             </h1>
             <p className="text-sm sm:text-base text-neutral-600 leading-relaxed max-w-[52ch]">
               Sign in with Google. Message anyone, send voice notes, jump into video calls, and share files in real time.
@@ -311,16 +365,14 @@ export function AuthScreen({ onOpenAdmin }: AuthScreenProps = {}) {
             </div>
           </motion.div>
 
-          {/* Animated Feature Highlights Strip */}
+          {/* Animated Feature Highlights Strip with React Bits SpotlightCard */}
           <div
             id="features"
             className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-neutral-200"
           >
-            <motion.div
+            <SpotlightCard
               id="how-it-works"
-              whileHover={{ y: -4 }}
-              transition={{ type: 'spring', stiffness: 320, damping: 22 }}
-              className="p-3.5 rounded-xl bg-white/80 border border-neutral-200/80 hover:border-[#008069]/40 hover:shadow-md transition-shadow space-y-1.5 group"
+              className="p-3.5 rounded-xl bg-white/85 border border-neutral-200/80 hover:border-[#008069]/40 hover:shadow-md transition-all hover:-translate-y-1 space-y-1.5 group"
             >
               <div className="flex items-center gap-2 text-sm font-semibold text-[#111B21]">
                 <motion.span
@@ -334,13 +386,11 @@ export function AuthScreen({ onOpenAdmin }: AuthScreenProps = {}) {
               <p className="text-xs text-neutral-600 leading-relaxed">
                 Create a new account or sign back in automatically using verified Google Auth.
               </p>
-            </motion.div>
+            </SpotlightCard>
 
-            <motion.div
+            <SpotlightCard
               id="data-transfer"
-              whileHover={{ y: -4 }}
-              transition={{ type: 'spring', stiffness: 320, damping: 22 }}
-              className="p-3.5 rounded-xl bg-white/80 border border-neutral-200/80 hover:border-[#008069]/40 hover:shadow-md transition-shadow space-y-1.5 group"
+              className="p-3.5 rounded-xl bg-white/85 border border-neutral-200/80 hover:border-[#008069]/40 hover:shadow-md transition-all hover:-translate-y-1 space-y-1.5 group"
             >
               <div className="flex items-center gap-2 text-sm font-semibold text-[#111B21]">
                 <motion.span
@@ -355,13 +405,11 @@ export function AuthScreen({ onOpenAdmin }: AuthScreenProps = {}) {
               <p className="text-xs text-neutral-600 leading-relaxed">
                 Send voice notes, video calls, clickable links, code snippets, or files directly in chat.
               </p>
-            </motion.div>
+            </SpotlightCard>
 
-            <motion.div
+            <SpotlightCard
               id="security"
-              whileHover={{ y: -4 }}
-              transition={{ type: 'spring', stiffness: 320, damping: 22 }}
-              className="p-3.5 rounded-xl bg-white/80 border border-neutral-200/80 hover:border-[#008069]/40 hover:shadow-md transition-shadow space-y-1.5 group"
+              className="p-3.5 rounded-xl bg-white/85 border border-neutral-200/80 hover:border-[#008069]/40 hover:shadow-md transition-all hover:-translate-y-1 space-y-1.5 group"
             >
               <div className="flex items-center gap-2 text-sm font-semibold text-[#111B21]">
                 <motion.span
@@ -376,7 +424,7 @@ export function AuthScreen({ onOpenAdmin }: AuthScreenProps = {}) {
               <p className="text-xs text-neutral-600 leading-relaxed">
                 Find contacts via SHA-256 email hash or handle without exposing private directories.
               </p>
-            </motion.div>
+            </SpotlightCard>
           </div>
         </section>
 
@@ -431,45 +479,47 @@ export function AuthScreen({ onOpenAdmin }: AuthScreenProps = {}) {
               </p>
             </div>
 
-            {/* Primary Google Authentication CTA */}
+            {/* Primary Google Authentication CTA wrapped in Magnet */}
             <div className="space-y-3">
-              <motion.button
-                type="button"
-                whileHover={{ scale: 1.015 }}
-                whileTap={{ scale: 0.985 }}
-                onClick={handleGoogleContinue}
-                disabled={busy}
-                className="w-full py-3 px-4 bg-[#008069] hover:bg-[#006D59] text-white font-semibold text-sm rounded-lg transition-colors flex items-center justify-center gap-3 cursor-pointer disabled:opacity-60 whitespace-nowrap shadow-md shadow-[#008069]/20 group"
-              >
-                <span className="w-5 h-5 rounded-sm bg-white flex items-center justify-center shrink-0">
-                  <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" aria-hidden="true">
-                    <path
-                      fill="#4285F4"
-                      d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
-                    />
-                    <path
-                      fill="#34A853"
-                      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
-                    />
-                    <path
-                      fill="#FBBC05"
-                      d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
-                    />
-                    <path
-                      fill="#EA4335"
-                      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
-                    />
-                  </svg>
-                </span>
-                <span>
-                  {busy
-                    ? 'Connecting to Google...'
-                    : authTab === 'signin'
-                      ? 'Continue with Google'
-                      : 'Sign up with Google'}
-                </span>
-                <ArrowRight className="w-4 h-4 ml-auto opacity-80 group-hover:translate-x-1 transition-transform" />
-              </motion.button>
+              <Magnet padding={55} magnetStrength={6} className="w-full">
+                <motion.button
+                  type="button"
+                  whileHover={{ scale: 1.015 }}
+                  whileTap={{ scale: 0.985 }}
+                  onClick={handleGoogleContinue}
+                  disabled={busy}
+                  className="w-full py-3 px-4 bg-[#008069] hover:bg-[#006D59] text-white font-semibold text-sm rounded-lg transition-colors flex items-center justify-center gap-3 cursor-pointer disabled:opacity-60 whitespace-nowrap shadow-md shadow-[#008069]/20 group"
+                >
+                  <span className="w-5 h-5 rounded-sm bg-white flex items-center justify-center shrink-0">
+                    <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" aria-hidden="true">
+                      <path
+                        fill="#4285F4"
+                        d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+                      />
+                    </svg>
+                  </span>
+                  <span>
+                    {busy
+                      ? 'Connecting to Google...'
+                      : authTab === 'signin'
+                        ? 'Continue with Google'
+                        : 'Sign up with Google'}
+                  </span>
+                  <ArrowRight className="w-4 h-4 ml-auto opacity-80 group-hover:translate-x-1 transition-transform" />
+                </motion.button>
+              </Magnet>
 
               <p className="text-xs text-neutral-500 text-center">
                 Works for both new and existing users · Verified Google account
@@ -606,6 +656,92 @@ export function AuthScreen({ onOpenAdmin }: AuthScreenProps = {}) {
           </div>
         </motion.section>
       </main>
+
+      {/* Interactive 3D CircularCarousel & Magnifying Dock Showcase */}
+      <section className="relative z-10 max-w-[1360px] w-full mx-auto px-6 lg:px-12 pb-14 pt-2 space-y-6">
+        <div className="rounded-3xl bg-[#0B1F1A] border border-emerald-900/60 shadow-2xl overflow-hidden px-4 sm:px-8 pt-7 pb-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-2">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-widest text-emerald-400">
+                Interactive 3D Preview
+              </p>
+              <h3 className="text-lg sm:text-xl font-bold text-white">
+                Drag, spin, or click any card to explore WhatsConnect
+              </h3>
+            </div>
+            <span className="text-xs text-emerald-200/70">
+              Drag to rotate · Hover to pause · Click card to focus
+            </span>
+          </div>
+
+          <div className="w-full h-[360px] sm:h-[400px] relative">
+            <CircularCarousel
+              items={carouselItems}
+              preset="cylinder"
+              intro="rise"
+              cardWidth={210}
+              aspectRatio={1}
+              speed={14}
+              captions
+              gap={25}
+              tilt={-5}
+              curve={1}
+              perspective={2500}
+              autoplay="drift"
+              interval={3}
+              direction="left"
+              momentum={0.6}
+              snap
+              pauseOnHover
+              focusOnClick
+              draggable
+              parallax={0.3}
+              stretch={0.5}
+              fadeColor="#000000"
+              depthFade={0.55}
+              innerShade={0.6}
+              cornerRadius={14}
+            />
+          </div>
+
+          <div className="flex justify-center pt-2">
+            <Dock
+              items={[
+                {
+                  id: 'msg',
+                  label: 'Instant Chat',
+                  icon: <MessageSquare className="w-4 h-4" />,
+                  onClick: () => document.getElementById('features')?.scrollIntoView({ behavior: 'smooth' }),
+                },
+                {
+                  id: 'voice',
+                  label: 'Voice Notes',
+                  icon: <Mic className="w-4 h-4" />,
+                  onClick: () => document.getElementById('data-transfer')?.scrollIntoView({ behavior: 'smooth' }),
+                },
+                {
+                  id: 'video',
+                  label: 'HD Video Calls',
+                  icon: <Video className="w-4 h-4" />,
+                  onClick: () => document.getElementById('data-transfer')?.scrollIntoView({ behavior: 'smooth' }),
+                },
+                {
+                  id: 'data',
+                  label: 'Data Packets',
+                  icon: <Database className="w-4 h-4" />,
+                  onClick: () => document.getElementById('data-transfer')?.scrollIntoView({ behavior: 'smooth' }),
+                },
+                {
+                  id: 'sec',
+                  label: 'Private Auth',
+                  icon: <ShieldCheck className="w-4 h-4" />,
+                  onClick: () => document.getElementById('security')?.scrollIntoView({ behavior: 'smooth' }),
+                },
+              ]}
+            />
+          </div>
+        </div>
+      </section>
     </div>
   );
 }
