@@ -20,6 +20,7 @@ import {
   MailCheck,
   MessageSquare,
   MessageSquarePlus,
+  Mic,
   MoreVertical,
   Info,
   Loader2,
@@ -120,6 +121,13 @@ function formatShortTime(ts: Timestamp | null): string {
 function formatBubbleTime(ts: Timestamp | null): string {
   if (!ts || typeof ts.toDate !== 'function') return '';
   return ts.toDate().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function formatVoiceDuration(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
 function normalizeSafeHttpUrl(raw: string): string | null {
@@ -312,6 +320,16 @@ function WorkspaceApp() {
   const [verificationSent, setVerificationSent] = useState(false);
   const [emptyImgBroken, setEmptyImgBroken] = useState(false);
   const [uploadingFile, setUploadingFile] = useState(false);
+  const [isRecordingVoice, setIsRecordingVoice] = useState(false);
+  const [voiceRecordSeconds, setVoiceRecordSeconds] = useState(0);
+  const [sendingVoiceNote, setSendingVoiceNote] = useState(false);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const voiceChunksRef = useRef<Blob[]>([]);
+  const voiceTimerRef = useRef<number | null>(null);
+  const voiceDurationRef = useRef<number>(0);
+  const voiceCancelFlagRef = useRef<boolean>(false);
+  const voiceMimeInfoRef = useRef<{ mime: string; ext: string }>({ mime: 'audio/webm', ext: 'webm' });
 
   // WebRTC Audio & Video Calling States
   const [activeCallState, setActiveCallState] = useState<ActiveCallState | null>(null);
@@ -814,10 +832,44 @@ function WorkspaceApp() {
     }, 3000);
   };
 
-  // Clear in-progress message edit when switching conversations
+  const stopVoiceResources = () => {
+    if (voiceTimerRef.current) {
+      window.clearInterval(voiceTimerRef.current);
+      voiceTimerRef.current = null;
+    }
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      try {
+        mediaRecorderRef.current.stop();
+      } catch {}
+    }
+    mediaRecorderRef.current = null;
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((track) => {
+        try {
+          track.stop();
+        } catch {}
+      });
+      mediaStreamRef.current = null;
+    }
+    voiceChunksRef.current = [];
+    setIsRecordingVoice(false);
+    setVoiceRecordSeconds(0);
+    voiceDurationRef.current = 0;
+  };
+
+  // Clear in-progress message edit and active voice recording when switching conversations
   useEffect(() => {
     setEditingMessage(null);
+    voiceCancelFlagRef.current = true;
+    stopVoiceResources();
   }, [selectedChatId, selectedGroupId]);
+
+  useEffect(() => {
+    return () => {
+      voiceCancelFlagRef.current = true;
+      stopVoiceResources();
+    };
+  }, []);
 
   const canEditMessage = (msg: ChatMessage | GroupMessage): boolean => {
     if (!profile) return false;
@@ -1011,6 +1063,69 @@ function WorkspaceApp() {
     }
   };
 
+  const uploadAndSendFilePacket = async (
+    file: File,
+    options?: {
+      categoryOverride?: 'Voice Note';
+      titleOverride?: string;
+      textOverride?: string;
+      durationLabel?: string;
+    }
+  ) => {
+    const targetId = activeChat ? activeChat.chatId : activeGroup?.groupId;
+    if (!targetId || !profile) return;
+
+    const downloadUrl = await uploadChatFile(file, targetId);
+    const mime = file.type || '';
+    const fname = file.name.toLowerCase();
+    const isImg = mime.startsWith('image/') || /\.(png|jpe?g|gif|webp|svg|bmp)$/i.test(fname);
+    const isAud = mime.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac)$/i.test(fname);
+    const isVid = !isAud && (mime.startsWith('video/') || /\.(mp4|webm|mov|mkv|avi)$/i.test(fname));
+    const category =
+      options?.categoryOverride || (isImg ? 'Image' : isVid ? 'Video' : isAud ? 'Audio' : 'File');
+
+    const filePacketData = {
+      title: (options?.titleOverride || file.name).slice(0, VALIDATION_RULES.PACKET_TITLE_MAX),
+      category,
+      fileName: file.name.slice(0, VALIDATION_RULES.PACKET_FILENAME_MAX),
+      fileMimeType: (file.type || 'application/octet-stream').slice(
+        0,
+        VALIDATION_RULES.PACKET_MIMETYPE_MAX
+      ),
+      fieldOneLabel: 'File URL',
+      fieldOneValue: downloadUrl.slice(0, VALIDATION_RULES.PACKET_VALUE_MAX),
+      fieldTwoLabel: options?.durationLabel ? 'Duration' : 'Size',
+      fieldTwoValue: options?.durationLabel || formatFileSize(file.size),
+      ...(options?.durationLabel
+        ? { fieldThreeLabel: 'Size', fieldThreeValue: formatFileSize(file.size) }
+        : {}),
+    };
+
+    const messageText = options?.textOverride || `[${category}] ${file.name}`;
+    const replySnapshot = replyTo;
+
+    if (activeChat) {
+      await sendChatMessage({
+        chat: activeChat,
+        me: profile,
+        kind: 'file_packet',
+        text: messageText,
+        replyTo: replySnapshot,
+        dataPacket: filePacketData,
+      });
+    } else if (activeGroup) {
+      await sendGroupMessage({
+        group: activeGroup,
+        me: profile,
+        kind: 'file_packet',
+        text: messageText,
+        replyTo: replySnapshot,
+        dataPacket: filePacketData,
+      });
+    }
+    setReplyTo(null);
+  };
+
   const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     const targetId = activeChat ? activeChat.chatId : activeGroup?.groupId;
@@ -1027,50 +1142,149 @@ function WorkspaceApp() {
 
     setUploadingFile(true);
     try {
-      const downloadUrl = await uploadChatFile(file, targetId);
-      const mime = file.type || '';
-      const fname = file.name.toLowerCase();
-      const isImg = mime.startsWith('image/') || /\.(png|jpe?g|gif|webp|svg|bmp)$/i.test(fname);
-      const isVid = mime.startsWith('video/') || /\.(mp4|webm|mov|mkv|avi)$/i.test(fname);
-      const isAud = mime.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac)$/i.test(fname);
-      const category = isImg ? 'Image' : isVid ? 'Video' : isAud ? 'Audio' : 'File';
-
-      const filePacketData = {
-        title: file.name.slice(0, VALIDATION_RULES.PACKET_TITLE_MAX),
-        category,
-        fileName: file.name.slice(0, VALIDATION_RULES.PACKET_FILENAME_MAX),
-        fileMimeType: (file.type || 'application/octet-stream').slice(
-          0,
-          VALIDATION_RULES.PACKET_MIMETYPE_MAX
-        ),
-        fieldOneLabel: 'File URL',
-        fieldOneValue: downloadUrl.slice(0, VALIDATION_RULES.PACKET_VALUE_MAX),
-        fieldTwoLabel: 'Size',
-        fieldTwoValue: formatFileSize(file.size),
-      };
-
-      if (activeChat) {
-        await sendChatMessage({
-          chat: activeChat,
-          me: profile,
-          kind: 'file_packet',
-          text: `[${category}] ${file.name}`,
-          dataPacket: filePacketData,
-        });
-      } else if (activeGroup) {
-        await sendGroupMessage({
-          group: activeGroup,
-          me: profile,
-          kind: 'file_packet',
-          text: `[${category}] ${file.name}`,
-          dataPacket: filePacketData,
-        });
-      }
+      await uploadAndSendFilePacket(file);
     } catch (err) {
       alert(err instanceof Error ? err.message : 'File upload failed. Please try again.');
     } finally {
       setUploadingFile(false);
       chatInputRef.current?.focus();
+    }
+  };
+
+  const startVoiceRecording = async () => {
+    if ((!activeChat && !activeGroup) || !profile || isRecordingVoice || sendingVoiceNote) return;
+    if (activeChat && isActivePartnerBlocked) {
+      showToast('Unblock this contact to send voice notes');
+      return;
+    }
+    if (activeChat && isBlockedByActivePartner) {
+      showToast(`You are blocked by ${activePartner?.displayName || 'this user'}`);
+      return;
+    }
+    if (typeof MediaRecorder === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      showToast('Voice recording is not supported in this browser.');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+
+      const preferredTypes = [
+        { mime: 'audio/webm;codecs=opus', ext: 'webm' },
+        { mime: 'audio/webm', ext: 'webm' },
+        { mime: 'audio/ogg;codecs=opus', ext: 'ogg' },
+        { mime: 'audio/mp4', ext: 'm4a' },
+      ];
+      const supported = preferredTypes.find((t) => MediaRecorder.isTypeSupported(t.mime));
+      const recorder = supported
+        ? new MediaRecorder(stream, { mimeType: supported.mime })
+        : new MediaRecorder(stream);
+
+      const resolvedMime = (recorder.mimeType || supported?.mime || 'audio/webm').split(';')[0];
+      const resolvedExt = supported?.ext || (resolvedMime.includes('mp4') ? 'm4a' : resolvedMime.includes('ogg') ? 'ogg' : 'webm');
+
+      voiceMimeInfoRef.current = { mime: resolvedMime, ext: resolvedExt };
+      voiceChunksRef.current = [];
+      voiceCancelFlagRef.current = false;
+      voiceDurationRef.current = 0;
+      mediaStreamRef.current = stream;
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) {
+          voiceChunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        const wasCancelled = voiceCancelFlagRef.current;
+        const durationSecs = voiceDurationRef.current;
+        const chunks = [...voiceChunksRef.current];
+        const { mime, ext } = voiceMimeInfoRef.current;
+
+        if (voiceTimerRef.current) {
+          window.clearInterval(voiceTimerRef.current);
+          voiceTimerRef.current = null;
+        }
+        if (mediaStreamRef.current) {
+          mediaStreamRef.current.getTracks().forEach((track) => {
+            try {
+              track.stop();
+            } catch {}
+          });
+          mediaStreamRef.current = null;
+        }
+        mediaRecorderRef.current = null;
+        voiceChunksRef.current = [];
+        setIsRecordingVoice(false);
+        setVoiceRecordSeconds(0);
+
+        if (wasCancelled || chunks.length === 0) return;
+
+        const blob = new Blob(chunks, { type: mime });
+        if (blob.size === 0) {
+          showToast('Recording was empty. Please try again.');
+          return;
+        }
+
+        const durationLabel = formatVoiceDuration(Math.max(1, durationSecs));
+        const voiceFile = new File([blob], `voice-note-${Date.now()}.${ext}`, { type: mime });
+
+        setSendingVoiceNote(true);
+        try {
+          await uploadAndSendFilePacket(voiceFile, {
+            categoryOverride: 'Voice Note',
+            titleOverride: `Voice Note (${durationLabel})`,
+            textOverride: `Voice note (${durationLabel})`,
+            durationLabel,
+          });
+          showToast('Voice note sent');
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : 'Failed to send voice note.');
+        } finally {
+          setSendingVoiceNote(false);
+        }
+      };
+
+      recorder.start(250);
+      setVoiceRecordSeconds(0);
+      setIsRecordingVoice(true);
+
+      voiceTimerRef.current = window.setInterval(() => {
+        voiceDurationRef.current += 1;
+        setVoiceRecordSeconds(voiceDurationRef.current);
+        if (voiceDurationRef.current >= 300) {
+          sendVoiceRecording();
+        }
+      }, 1000);
+    } catch (err) {
+      stopVoiceResources();
+      showToast(
+        err instanceof Error && err.name === 'NotAllowedError'
+          ? 'Microphone permission denied. Please allow mic access.'
+          : 'Could not access microphone.'
+      );
+    }
+  };
+
+  const cancelVoiceRecording = () => {
+    voiceCancelFlagRef.current = true;
+    stopVoiceResources();
+  };
+
+  const sendVoiceRecording = () => {
+    if (!mediaRecorderRef.current || mediaRecorderRef.current.state === 'inactive') return;
+    voiceCancelFlagRef.current = false;
+    try {
+      mediaRecorderRef.current.stop();
+    } catch {
+      stopVoiceResources();
     }
   };
 
@@ -3027,6 +3241,41 @@ function WorkspaceApp() {
                     You are blocked by <span className="font-semibold text-[#111B21]">{activePartner.displayName}</span>. You cannot send messages or place calls.
                   </p>
                 </div>
+              ) : isRecordingVoice ? (
+                <div className="px-3 sm:px-5 py-2.5 sm:py-3 bg-[#F0F2F5] border-t border-neutral-200 flex items-center justify-between gap-3 shrink-0">
+                  <button
+                    type="button"
+                    onClick={cancelVoiceRecording}
+                    title="Cancel recording"
+                    aria-label="Cancel voice recording"
+                    className="p-2.5 bg-white border border-neutral-300 hover:border-red-300 text-neutral-600 hover:text-red-600 rounded-full transition-colors cursor-pointer shrink-0"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+
+                  <div className="flex-1 min-w-0 bg-white border border-red-200 rounded-2xl px-3.5 py-2 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse shrink-0" />
+                      <span className="text-xs font-semibold text-[#111B21] truncate">
+                        Recording voice note...
+                      </span>
+                    </div>
+                    <span className="text-xs font-mono font-bold text-red-600 tabular-nums shrink-0">
+                      {formatVoiceDuration(voiceRecordSeconds)}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={sendVoiceRecording}
+                    title="Send voice note"
+                    aria-label="Send voice note"
+                    className="w-10 h-10 sm:w-auto sm:h-auto sm:px-4 sm:py-2.5 bg-[#008069] hover:bg-[#006D59] text-white text-xs font-semibold rounded-full sm:rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Send className="w-4 h-4" />
+                    <span className="hidden sm:inline">Send Voice</span>
+                  </button>
+                </div>
               ) : (
                 <form
                   onSubmit={handleSendText}
@@ -3147,26 +3396,46 @@ function WorkspaceApp() {
                   </div>
                 </div>
 
-                <button
-                  type="submit"
-                  disabled={!draftText.trim() || sendingMessage}
-                  aria-label={editingMessage ? 'Save edited message' : 'Send message'}
-                  onMouseDown={(e) => {
-                    // Prevent button click from taking focus away from textarea
-                    e.preventDefault();
-                  }}
-                  onTouchStart={(e) => {
-                    // Prevent mobile keyboard from closing when tapping Send
-                    e.preventDefault();
-                    if (draftText.trim() && !sendingMessage) {
-                      handleSendText();
-                    }
-                  }}
-                  className="w-10 h-10 sm:w-auto sm:h-auto sm:px-4 sm:py-2.5 bg-[#008069] hover:bg-[#006D59] text-white text-xs font-semibold rounded-full sm:rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
-                >
-                  {editingMessage ? <Check className="w-4 h-4" /> : <Send className="w-4 h-4" />}
-                  <span className="hidden sm:inline">{editingMessage ? 'Save' : 'Send'}</span>
-                </button>
+                {draftText.trim() || editingMessage ? (
+                  <button
+                    type="submit"
+                    disabled={!draftText.trim() || sendingMessage}
+                    aria-label={editingMessage ? 'Save edited message' : 'Send message'}
+                    onMouseDown={(e) => {
+                      // Prevent button click from taking focus away from textarea
+                      e.preventDefault();
+                    }}
+                    onTouchStart={(e) => {
+                      // Prevent mobile keyboard from closing when tapping Send
+                      e.preventDefault();
+                      if (draftText.trim() && !sendingMessage) {
+                        handleSendText();
+                      }
+                    }}
+                    className="w-10 h-10 sm:w-auto sm:h-auto sm:px-4 sm:py-2.5 bg-[#008069] hover:bg-[#006D59] text-white text-xs font-semibold rounded-full sm:rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                  >
+                    {editingMessage ? <Check className="w-4 h-4" /> : <Send className="w-4 h-4" />}
+                    <span className="hidden sm:inline">{editingMessage ? 'Save' : 'Send'}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={sendingVoiceNote || uploadingFile || sendingMessage}
+                    onClick={startVoiceRecording}
+                    title="Record voice note"
+                    aria-label="Record voice note"
+                    className="w-10 h-10 sm:w-auto sm:h-auto sm:px-3.5 sm:py-2.5 bg-[#008069] hover:bg-[#006D59] text-white text-xs font-semibold rounded-full sm:rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                  >
+                    {sendingVoiceNote ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Mic className="w-4 h-4" />
+                    )}
+                    <span className="hidden sm:inline">
+                      {sendingVoiceNote ? 'Sending...' : 'Voice'}
+                    </span>
+                  </button>
+                )}
               </form>
               )}
             </>
