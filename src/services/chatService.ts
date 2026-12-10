@@ -24,10 +24,13 @@ import {
   DirectoryEntry,
   GroupChat,
   GroupMessage,
+  LoginEventType,
   MessageKind,
   PrivateUserInfo,
   PublicProfile,
+  SystemBroadcast,
   TypingStatusEntry,
+  UserTelemetry,
   VALIDATION_RULES,
 } from '../types/chat';
 
@@ -299,6 +302,14 @@ export async function updateMyProfile(params: {
     });
 
     await batch.commit();
+
+    // Best-effort sync to admin telemetry profile
+    updateDoc(doc(db, 'userTelemetry', params.uid), {
+      displayName: cleanName,
+      about: cleanAbout,
+      avatarColor: cleanColor,
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -975,7 +986,6 @@ export async function deleteMessageForMe(
   message: ChatMessage,
   uid: string
 ): Promise<void> {
-  const path = `chats/${chatId}/messages/${message.id}`;
   const existing = message.deletedFor || [];
   if (!existing.includes(uid)) {
     const updated = [...existing, uid];
@@ -983,6 +993,10 @@ export async function deleteMessageForMe(
       const now = serverTimestamp();
       await updateDoc(doc(db, 'chats', chatId, 'messages', message.id), {
         deletedFor: updated,
+        deletedForAt: {
+          ...(message.deletedForAt || {}),
+          [uid]: now,
+        },
         updatedAt: now,
       });
     } catch (error) {
@@ -1001,9 +1015,21 @@ export async function deleteMessageForEveryone(
   }
   const path = `chats/${chatId}/messages/${message.id}`;
   const now = serverTimestamp();
+  const preservedOriginal = (message.originalText || message.text || 'Deleted message').slice(
+    0,
+    VALIDATION_RULES.MESSAGE_TEXT_MAX
+  );
+  const preservedDeleted = (message.text || 'Deleted message').slice(
+    0,
+    VALIDATION_RULES.MESSAGE_TEXT_MAX
+  );
   try {
     await updateDoc(doc(db, 'chats', chatId, 'messages', message.id), {
       isDeletedForEveryone: true,
+      originalText: preservedOriginal,
+      deletedText: preservedDeleted,
+      deletedBy: uid,
+      deletedAt: now,
       text: 'This message was deleted',
       reactions: {},
       updatedAt: now,
@@ -1293,6 +1319,10 @@ export async function deleteGroupMessageForMe(
       const now = serverTimestamp();
       await updateDoc(doc(db, 'groups', groupId, 'messages', message.id), {
         deletedFor: updated,
+        deletedForAt: {
+          ...(message.deletedForAt || {}),
+          [uid]: now,
+        },
         updatedAt: now,
       });
     } catch (error) {
@@ -1311,9 +1341,21 @@ export async function deleteGroupMessageForEveryone(
   }
   const path = `groups/${groupId}/messages/${message.id}`;
   const now = serverTimestamp();
+  const preservedOriginal = (message.originalText || message.text || 'Deleted message').slice(
+    0,
+    VALIDATION_RULES.MESSAGE_TEXT_MAX
+  );
+  const preservedDeleted = (message.text || 'Deleted message').slice(
+    0,
+    VALIDATION_RULES.MESSAGE_TEXT_MAX
+  );
   try {
     await updateDoc(doc(db, 'groups', groupId, 'messages', message.id), {
       isDeletedForEveryone: true,
+      originalText: preservedOriginal,
+      deletedText: preservedDeleted,
+      deletedBy: uid,
+      deletedAt: now,
       text: 'This message was deleted',
       reactions: {},
       updatedAt: now,
@@ -1346,9 +1388,14 @@ export async function editSentMessage(params: {
 
   const path = `${params.collectionName}/${params.targetId}/messages/${params.message.id}`;
   const now = serverTimestamp();
+  const preservedOriginal = (params.message.originalText || params.message.text || cleanText).slice(
+    0,
+    VALIDATION_RULES.MESSAGE_TEXT_MAX
+  );
   try {
     await updateDoc(doc(db, params.collectionName, params.targetId, 'messages', params.message.id), {
       text: cleanText,
+      originalText: preservedOriginal,
       isEdited: true,
       editedAt: now,
       updatedAt: now,
@@ -1395,6 +1442,250 @@ export function subscribeToTypingStatus(params: {
     (error) => {
       console.warn('subscribeToTypingStatus error:', error);
       params.onTypingUsers([]);
+    }
+  );
+}
+
+// -----------------------------------------------------------------------------
+// Login Telemetry, Session Tracking & Global System Broadcasts
+// -----------------------------------------------------------------------------
+
+function detectClientEnvironment() {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') {
+    return {
+      deviceSummary: 'Unknown Device',
+      platform: 'Unknown',
+      userAgent: 'Server/SSR',
+      timezone: 'UTC',
+      language: 'en',
+      screenSize: '0x0',
+      isStandaloneApp: false,
+    };
+  }
+
+  const ua = navigator.userAgent || '';
+  const platform =
+    (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ||
+    navigator.platform ||
+    'Unknown';
+
+  let os = 'Desktop';
+  if (/Android/i.test(ua)) os = 'Android';
+  else if (/iPhone|iPad|iPod/i.test(ua)) os = 'iOS';
+  else if (/Windows/i.test(ua)) os = 'Windows';
+  else if (/Mac OS X|Macintosh/i.test(ua)) os = 'macOS';
+  else if (/Linux/i.test(ua)) os = 'Linux';
+
+  let browser = 'Browser';
+  if (/Edg\//i.test(ua)) browser = 'Edge';
+  else if (/Chrome\//i.test(ua) && !/Edg\//i.test(ua)) browser = 'Chrome';
+  else if (/Safari\//i.test(ua) && !/Chrome\//i.test(ua)) browser = 'Safari';
+  else if (/Firefox\//i.test(ua)) browser = 'Firefox';
+
+  const isStandaloneApp =
+    Boolean(window.matchMedia?.('(display-mode: standalone)')?.matches) ||
+    Boolean((navigator as Navigator & { standalone?: boolean }).standalone) ||
+    document.referrer.startsWith('android-app://');
+
+  let timezone = 'UTC';
+  try {
+    timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  } catch {
+    timezone = 'UTC';
+  }
+
+  const screenSize =
+    window.screen && window.screen.width && window.screen.height
+      ? `${window.screen.width}x${window.screen.height}`
+      : 'unknown';
+
+  return {
+    deviceSummary: `${os} · ${browser}${isStandaloneApp ? ' (App)' : ''}`,
+    platform: platform.slice(0, 60),
+    userAgent: ua.slice(0, 300),
+    timezone: timezone.slice(0, 80),
+    language: (navigator.language || 'en').slice(0, 20),
+    screenSize,
+    isStandaloneApp,
+  };
+}
+
+export async function recordUserLoginAndTelemetry(
+  user: User,
+  profile: PublicProfile,
+  privateInfo: PrivateUserInfo
+): Promise<void> {
+  try {
+    const env = detectClientEnvironment();
+    const provider = user.providerData?.[0]?.providerId || 'google.com';
+    const authSignInTime = user.metadata.lastSignInTime || new Date().toUTCString();
+    const accountCreatedAt = user.metadata.creationTime || new Date().toUTCString();
+    const telemetryRef = doc(db, 'userTelemetry', profile.uid);
+
+    const existingSnap = await getDoc(telemetryRef);
+    const existingData = existingSnap.exists() ? (existingSnap.data() as UserTelemetry) : null;
+    const isFirstTelemetryRecord = !existingData;
+    const isNewAuthLogin =
+      isFirstTelemetryRecord || existingData.lastAuthSignInTime !== authSignInTime;
+
+    const sessionFlagKey = `pingreach_session_logged_${profile.uid}`;
+    let alreadyLoggedThisTab = false;
+    try {
+      alreadyLoggedThisTab = sessionStorage.getItem(sessionFlagKey) === authSignInTime;
+    } catch {
+      alreadyLoggedThisTab = false;
+    }
+
+    const nextLoginCount = isFirstTelemetryRecord
+      ? 1
+      : isNewAuthLogin
+        ? (existingData?.loginCount || 0) + 1
+        : existingData?.loginCount || 1;
+
+    const now = serverTimestamp();
+
+    await setDoc(telemetryRef, {
+      uid: profile.uid,
+      displayName: clampString(profile.displayName, VALIDATION_RULES.DISPLAY_NAME_MAX) || 'User',
+      handle: profile.handle,
+      email: (privateInfo.email || user.email || '').slice(0, VALIDATION_RULES.EMAIL_MAX),
+      about: (profile.about || '').slice(0, VALIDATION_RULES.ABOUT_MAX),
+      avatarColor: VALIDATION_RULES.HEX_COLOR_PATTERN.test(profile.avatarColor)
+        ? profile.avatarColor
+        : AVATAR_PALETTE[0],
+      provider,
+      emailVerified: Boolean(user.emailVerified),
+      accountCreatedAt,
+      lastAuthSignInTime: authSignInTime,
+      lastLoginAt: isNewAuthLogin || !existingData?.lastLoginAt ? now : existingData.lastLoginAt,
+      lastActiveAt: now,
+      loginCount: nextLoginCount,
+      lastDevice: env.deviceSummary,
+      lastPlatform: env.platform,
+      lastUserAgent: env.userAgent,
+      lastTimezone: env.timezone,
+      lastScreenSize: env.screenSize,
+      isStandaloneApp: env.isStandaloneApp,
+      isOnline: true,
+      createdAt: existingData?.createdAt || now,
+      updatedAt: now,
+    });
+
+    if (isNewAuthLogin || !alreadyLoggedThisTab) {
+      let eventType: LoginEventType = 'session_active';
+      if (isFirstTelemetryRecord && accountCreatedAt === authSignInTime) {
+        eventType = 'signup';
+      } else if (isNewAuthLogin) {
+        eventType = 'login';
+      }
+
+      const logRef = doc(collection(db, 'loginLogs'));
+      await setDoc(logRef, {
+        id: logRef.id,
+        uid: profile.uid,
+        displayName: clampString(profile.displayName, VALIDATION_RULES.DISPLAY_NAME_MAX) || 'User',
+        handle: profile.handle,
+        email: (privateInfo.email || user.email || '').slice(0, VALIDATION_RULES.EMAIL_MAX),
+        avatarColor: VALIDATION_RULES.HEX_COLOR_PATTERN.test(profile.avatarColor)
+          ? profile.avatarColor
+          : AVATAR_PALETTE[0],
+        provider,
+        eventType,
+        authSignInTime,
+        deviceSummary: env.deviceSummary,
+        userAgent: env.userAgent,
+        platform: env.platform,
+        timezone: env.timezone,
+        language: env.language,
+        screenSize: env.screenSize,
+        isStandaloneApp: env.isStandaloneApp,
+        createdAt: now,
+      });
+
+      try {
+        sessionStorage.setItem(sessionFlagKey, authSignInTime);
+      } catch {
+        // ignore sessionStorage restriction
+      }
+    }
+  } catch (error) {
+    console.warn('recordUserLoginAndTelemetry skipped:', error);
+  }
+}
+
+export async function recordUserLogout(
+  profile: PublicProfile,
+  privateInfo: PrivateUserInfo | null
+): Promise<void> {
+  try {
+    const env = detectClientEnvironment();
+    const now = serverTimestamp();
+    const telemetryRef = doc(db, 'userTelemetry', profile.uid);
+
+    await updateDoc(telemetryRef, {
+      isOnline: false,
+      lastActiveAt: now,
+      updatedAt: now,
+    }).catch(() => {});
+
+    const logRef = doc(collection(db, 'loginLogs'));
+    await setDoc(logRef, {
+      id: logRef.id,
+      uid: profile.uid,
+      displayName: clampString(profile.displayName, VALIDATION_RULES.DISPLAY_NAME_MAX) || 'User',
+      handle: profile.handle,
+      email: (privateInfo?.email || '').slice(0, VALIDATION_RULES.EMAIL_MAX),
+      avatarColor: VALIDATION_RULES.HEX_COLOR_PATTERN.test(profile.avatarColor)
+        ? profile.avatarColor
+        : AVATAR_PALETTE[0],
+      provider: 'session',
+      eventType: 'logout' as LoginEventType,
+      authSignInTime: new Date().toUTCString(),
+      deviceSummary: env.deviceSummary,
+      userAgent: env.userAgent,
+      platform: env.platform,
+      timezone: env.timezone,
+      language: env.language,
+      screenSize: env.screenSize,
+      isStandaloneApp: env.isStandaloneApp,
+      createdAt: now,
+    });
+
+    try {
+      sessionStorage.removeItem(`pingreach_session_logged_${profile.uid}`);
+    } catch {
+      // ignore
+    }
+  } catch (error) {
+    console.warn('recordUserLogout skipped:', error);
+  }
+}
+
+export function subscribeToSystemBroadcast(
+  onBroadcast: (broadcast: SystemBroadcast | null) => void
+): () => void {
+  return onSnapshot(
+    doc(db, 'systemBroadcasts', 'active'),
+    (snap) => {
+      if (snap.exists()) {
+        onBroadcast(snap.data() as SystemBroadcast);
+      } else {
+        try {
+          const stored = localStorage.getItem('pingreach_system_announcement');
+          onBroadcast(stored ? (JSON.parse(stored) as SystemBroadcast) : null);
+        } catch {
+          onBroadcast(null);
+        }
+      }
+    },
+    () => {
+      // Fallback to localStorage if rules haven't been published yet
+      try {
+        const stored = localStorage.getItem('pingreach_system_announcement');
+        onBroadcast(stored ? (JSON.parse(stored) as SystemBroadcast) : null);
+      } catch {
+        onBroadcast(null);
+      }
     }
   );
 }

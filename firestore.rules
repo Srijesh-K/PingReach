@@ -18,6 +18,11 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isAdmin() {
+      return isVerified() &&
+        exists(/databases/$(database)/documents/adminSessions/$(request.auth.uid));
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -206,7 +211,9 @@ service cloud.firestore {
         data.keys().hasOnly([
           'chatId', 'senderId', 'recipientId', 'senderName',
           'kind', 'text', 'deliveryStatus', 'starredBySender', 'starredByRecipient',
-          'replyToText', 'replyToSender', 'dataPacket', 'reactions', 'deletedFor', 'isDeletedForEveryone',
+          'replyToText', 'replyToSender', 'dataPacket', 'reactions',
+          'deletedFor', 'deletedForAt', 'isDeletedForEveryone',
+          'originalText', 'deletedText', 'deletedBy', 'deletedAt',
           'isEdited', 'editedAt',
           'createdAt', 'updatedAt'
         ]) &&
@@ -226,7 +233,12 @@ service cloud.firestore {
         (!('dataPacket' in data) || isValidDataPacket(data.dataPacket)) &&
         (!('reactions' in data) || data.reactions is map) &&
         (!('deletedFor' in data) || data.deletedFor is list) &&
+        (!('deletedForAt' in data) || data.deletedForAt is map) &&
         (!('isDeletedForEveryone' in data) || data.isDeletedForEveryone is bool) &&
+        (!('originalText' in data) || (data.originalText is string && data.originalText.size() >= 1 && data.originalText.size() <= 4000)) &&
+        (!('deletedText' in data) || (data.deletedText is string && data.deletedText.size() >= 1 && data.deletedText.size() <= 4000)) &&
+        (!('deletedBy' in data) || isValidId(data.deletedBy)) &&
+        (!('deletedAt' in data) || data.deletedAt is timestamp) &&
         (!('isEdited' in data) || data.isEdited is bool) &&
         (!('editedAt' in data) || data.editedAt is timestamp) &&
         data.createdAt is timestamp &&
@@ -275,7 +287,9 @@ service cloud.firestore {
         data.keys().hasOnly([
           'groupId', 'senderId', 'senderName', 'senderColor',
           'kind', 'text', 'replyToText', 'replyToSender', 'dataPacket', 'reactions',
-          'deletedFor', 'isDeletedForEveryone', 'isEdited', 'editedAt', 'createdAt', 'updatedAt'
+          'deletedFor', 'deletedForAt', 'isDeletedForEveryone',
+          'originalText', 'deletedText', 'deletedBy', 'deletedAt',
+          'isEdited', 'editedAt', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.groupId) &&
         isValidId(data.senderId) &&
@@ -288,7 +302,12 @@ service cloud.firestore {
         (!('dataPacket' in data) || isValidDataPacket(data.dataPacket)) &&
         (!('reactions' in data) || data.reactions is map) &&
         (!('deletedFor' in data) || data.deletedFor is list) &&
+        (!('deletedForAt' in data) || data.deletedForAt is map) &&
         (!('isDeletedForEveryone' in data) || data.isDeletedForEveryone is bool) &&
+        (!('originalText' in data) || (data.originalText is string && data.originalText.size() >= 1 && data.originalText.size() <= 4000)) &&
+        (!('deletedText' in data) || (data.deletedText is string && data.deletedText.size() >= 1 && data.deletedText.size() <= 4000)) &&
+        (!('deletedBy' in data) || isValidId(data.deletedBy)) &&
+        (!('deletedAt' in data) || data.deletedAt is timestamp) &&
         (!('isEdited' in data) || data.isEdited is bool) &&
         (!('editedAt' in data) || data.editedAt is timestamp) &&
         data.createdAt is timestamp &&
@@ -361,8 +380,8 @@ service cloud.firestore {
     // 1. User Public Profile (Split Collection — Non-PII)
     // -------------------------------------------------------------------------
     match /users/{userId}/public/{docId} {
-      allow get: if isVerified() && isValidId(userId) && docId == 'profile';
-      allow list: if false;
+      allow get: if (isVerified() && isValidId(userId) && docId == 'profile') || isAdmin();
+      allow list: if isAdmin();
 
       allow create: if isVerified() &&
         request.auth.uid == userId &&
@@ -393,11 +412,11 @@ service cloud.firestore {
     // 2. User Private Info (Split Collection — Strictly Owner-Only PII)
     // -------------------------------------------------------------------------
     match /users/{userId}/private/{docId} {
-      allow get: if isVerified() &&
+      allow get: if (isVerified() &&
         request.auth.uid == userId &&
         isValidId(userId) &&
-        docId == 'info';
-      allow list: if false;
+        docId == 'info') || isAdmin();
+      allow list: if isAdmin();
 
       allow create: if isVerified() &&
         request.auth.uid == userId &&
@@ -428,8 +447,8 @@ service cloud.firestore {
     // 3. Exact-Match Handle Lookup Index (Non-PII, No List Enumeration)
     // -------------------------------------------------------------------------
     match /handles/{handleId} {
-      allow get: if isVerified() && isValidHandleId(handleId);
-      allow list: if false;
+      allow get: if (isVerified() && isValidHandleId(handleId)) || isAdmin();
+      allow list: if isAdmin();
 
       allow create: if isVerified() &&
         isValidHandleId(handleId) &&
@@ -458,8 +477,8 @@ service cloud.firestore {
     // 4. Exact-Match SHA-256 Email Hash Lookup Index (Non-PII, No List)
     // -------------------------------------------------------------------------
     match /lookupHashes/{hashId} {
-      allow get: if isVerified() && isValidSha256(hashId);
-      allow list: if false;
+      allow get: if (isVerified() && isValidSha256(hashId)) || isAdmin();
+      allow list: if isAdmin();
 
       allow create: if isVerified() &&
         isValidSha256(hashId) &&
@@ -567,18 +586,18 @@ service cloud.firestore {
     // 6. Direct 1-to-1 Chats
     // -------------------------------------------------------------------------
     match /chats/{chatId} {
-      allow get: if isVerified() &&
+      allow get: if isAdmin() || (isVerified() &&
         isValidId(chatId) &&
         (
           resource == null
             ? (chatId.split('__').size() == 2 && (chatId.split('__')[0] == request.auth.uid || chatId.split('__')[1] == request.auth.uid))
             : (existing().userOneId == request.auth.uid || existing().userTwoId == request.auth.uid)
-        );
+        ));
 
-      allow list: if isVerified() && (
+      allow list: if isAdmin() || (isVerified() && (
         resource.data.userOneId == request.auth.uid ||
         resource.data.userTwoId == request.auth.uid
-      );
+      ));
 
       allow create: if isVerified() &&
         isValidId(chatId) &&
@@ -643,16 +662,16 @@ service cloud.firestore {
       // 7. Chat Messages & Structured Data Packets Subcollection
       // -----------------------------------------------------------------------
       match /messages/{messageId} {
-        allow get: if isVerified() &&
+        allow get: if isAdmin() || (isVerified() &&
           isValidId(chatId) &&
           isValidId(messageId) &&
           (existing().senderId == request.auth.uid || existing().recipientId == request.auth.uid) &&
-          isParentChatMember(chatId, request.auth.uid);
+          isParentChatMember(chatId, request.auth.uid));
 
-        allow list: if isVerified() && (
+        allow list: if isAdmin() || (isVerified() && (
           resource.data.senderId == request.auth.uid ||
           resource.data.recipientId == request.auth.uid
-        );
+        ));
 
         allow create: if isVerified() &&
           isValidId(chatId) &&
@@ -703,13 +722,18 @@ service cloud.firestore {
             ) ||
             // Action 5: DeleteForMe (Chat Member)
             (
-              incoming().diff(existing()).affectedKeys().hasOnly(['deletedFor', 'updatedAt'])
+              incoming().diff(existing()).affectedKeys().hasOnly(['deletedFor', 'deletedForAt', 'updatedAt'])
             ) ||
             // Action 6: DeleteForEveryone (Sender Only)
             (
               request.auth.uid == existing().senderId &&
               incoming().isDeletedForEveryone == true &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['isDeletedForEveryone', 'text', 'reactions', 'updatedAt'])
+              incoming().deletedBy == request.auth.uid &&
+              incoming().deletedAt == request.time &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'isDeletedForEveryone', 'text', 'reactions',
+                'originalText', 'deletedText', 'deletedBy', 'deletedAt', 'updatedAt'
+              ])
             ) ||
             // Action 7: EditMessage (Sender Only)
             (
@@ -717,7 +741,7 @@ service cloud.firestore {
               (!('isDeletedForEveryone' in existing()) || existing().isDeletedForEveryone == false) &&
               incoming().isEdited == true &&
               incoming().editedAt == request.time &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['text', 'isEdited', 'editedAt', 'updatedAt'])
+              incoming().diff(existing()).affectedKeys().hasOnly(['text', 'originalText', 'isEdited', 'editedAt', 'updatedAt'])
             )
           ) &&
           isParentChatMember(chatId, request.auth.uid);
@@ -751,14 +775,14 @@ service cloud.firestore {
 
       // Direct Chat Chunked Media & Voice Notes Subcollection
       match /media/{mediaId} {
-        allow get: if isVerified() &&
+        allow get: if isAdmin() || (isVerified() &&
           isValidId(chatId) &&
           isValidId(mediaId) &&
-          isParentChatMember(chatId, request.auth.uid);
+          isParentChatMember(chatId, request.auth.uid));
 
-        allow list: if isVerified() &&
+        allow list: if isAdmin() || (isVerified() &&
           isValidId(chatId) &&
-          isParentChatMember(chatId, request.auth.uid);
+          isParentChatMember(chatId, request.auth.uid));
 
         allow create: if isVerified() &&
           isValidId(chatId) &&
@@ -769,16 +793,16 @@ service cloud.firestore {
         allow update, delete: if false;
 
         match /chunks/{chunkId} {
-          allow get: if isVerified() &&
+          allow get: if isAdmin() || (isVerified() &&
             isValidId(chatId) &&
             isValidId(mediaId) &&
             isValidId(chunkId) &&
-            isParentChatMember(chatId, request.auth.uid);
+            isParentChatMember(chatId, request.auth.uid));
 
-          allow list: if isVerified() &&
+          allow list: if isAdmin() || (isVerified() &&
             isValidId(chatId) &&
             isValidId(mediaId) &&
-            isParentChatMember(chatId, request.auth.uid);
+            isParentChatMember(chatId, request.auth.uid));
 
           allow create: if isVerified() &&
             isValidId(chatId) &&
@@ -796,14 +820,14 @@ service cloud.firestore {
     // 8. Group Chats
     // -------------------------------------------------------------------------
     match /groups/{groupId} {
-      allow get: if isVerified() && isValidId(groupId) && (
+      allow get: if isAdmin() || (isVerified() && isValidId(groupId) && (
         resource.data.memberIds.hasAny([request.auth.uid]) ||
         request.auth.uid in resource.data.memberIds
-      );
-      allow list: if isVerified() && (
+      ));
+      allow list: if isAdmin() || (isVerified() && (
         resource.data.memberIds.hasAny([request.auth.uid]) ||
         request.auth.uid in resource.data.memberIds
-      );
+      ));
 
       allow create: if isVerified() &&
         isValidId(groupId) &&
@@ -827,14 +851,14 @@ service cloud.firestore {
 
       // Group Messages Subcollection
       match /messages/{messageId} {
-        allow get: if isVerified() &&
+        allow get: if isAdmin() || (isVerified() &&
           isValidId(groupId) &&
           isValidId(messageId) &&
-          isParentGroupMember(groupId, request.auth.uid);
+          isParentGroupMember(groupId, request.auth.uid));
 
-        allow list: if isVerified() &&
+        allow list: if isAdmin() || (isVerified() &&
           isValidId(groupId) &&
-          isParentGroupMember(groupId, request.auth.uid);
+          isParentGroupMember(groupId, request.auth.uid));
 
         allow create: if isVerified() &&
           isValidId(groupId) &&
@@ -886,14 +910,14 @@ service cloud.firestore {
 
       // Group Chunked Media & Voice Notes Subcollection
       match /media/{mediaId} {
-        allow get: if isVerified() &&
+        allow get: if isAdmin() || (isVerified() &&
           isValidId(groupId) &&
           isValidId(mediaId) &&
-          isParentGroupMember(groupId, request.auth.uid);
+          isParentGroupMember(groupId, request.auth.uid));
 
-        allow list: if isVerified() &&
+        allow list: if isAdmin() || (isVerified() &&
           isValidId(groupId) &&
-          isParentGroupMember(groupId, request.auth.uid);
+          isParentGroupMember(groupId, request.auth.uid));
 
         allow create: if isVerified() &&
           isValidId(groupId) &&
@@ -904,16 +928,16 @@ service cloud.firestore {
         allow update, delete: if false;
 
         match /chunks/{chunkId} {
-          allow get: if isVerified() &&
+          allow get: if isAdmin() || (isVerified() &&
             isValidId(groupId) &&
             isValidId(mediaId) &&
             isValidId(chunkId) &&
-            isParentGroupMember(groupId, request.auth.uid);
+            isParentGroupMember(groupId, request.auth.uid));
 
-          allow list: if isVerified() &&
+          allow list: if isAdmin() || (isVerified() &&
             isValidId(groupId) &&
             isValidId(mediaId) &&
-            isParentGroupMember(groupId, request.auth.uid);
+            isParentGroupMember(groupId, request.auth.uid));
 
           allow create: if isVerified() &&
             isValidId(groupId) &&
@@ -939,8 +963,8 @@ service cloud.firestore {
         );
       }
 
-      allow get: if isCallParticipant();
-      allow list: if isSignedIn();
+      allow get: if isCallParticipant() || isAdmin();
+      allow list: if isSignedIn() || isAdmin();
 
       allow create: if isSignedIn() &&
         request.resource.data.callerId == request.auth.uid &&
@@ -965,6 +989,96 @@ service cloud.firestore {
       match /receiverCandidates/{candidateId} {
         allow read, write: if isSignedIn();
       }
+    }
+
+    // -------------------------------------------------------------------------
+    // 10. Admin Sessions (Passcode-Verified Firestore Admin Gate)
+    // -------------------------------------------------------------------------
+    match /adminSessions/{sessionUid} {
+      allow get: if isVerified() && request.auth.uid == sessionUid;
+      allow list: if isAdmin();
+
+      allow create, update: if isVerified() &&
+        request.auth.uid == sessionUid &&
+        isValidId(sessionUid) &&
+        incoming().keys().hasAll(['uid', 'passcodeHash', 'grantedAt']) &&
+        incoming().keys().hasOnly(['uid', 'passcodeHash', 'email', 'displayName', 'grantedAt']) &&
+        incoming().uid == request.auth.uid &&
+        incoming().passcodeHash == '7676aaafb027c825bd9abab78b234070e702752f625b752e55e55b48e607e358' &&
+        incoming().grantedAt == request.time;
+
+      allow delete: if isVerified() && request.auth.uid == sessionUid;
+    }
+
+    // -------------------------------------------------------------------------
+    // 11. User Telemetry & Login Audit Logs
+    // -------------------------------------------------------------------------
+    match /userTelemetry/{userId} {
+      allow get: if (isVerified() && request.auth.uid == userId) || isAdmin();
+      allow list: if isAdmin();
+
+      allow create, update: if isVerified() &&
+        request.auth.uid == userId &&
+        isValidId(userId) &&
+        incoming().keys().hasAll([
+          'uid', 'displayName', 'handle', 'email', 'about', 'avatarColor',
+          'provider', 'emailVerified', 'loginCount', 'isOnline', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'uid', 'displayName', 'handle', 'email', 'about', 'avatarColor',
+          'provider', 'emailVerified', 'accountCreatedAt', 'lastAuthSignInTime',
+          'lastLoginAt', 'lastActiveAt', 'loginCount',
+          'lastDevice', 'lastPlatform', 'lastUserAgent', 'lastTimezone',
+          'lastScreenSize', 'isStandaloneApp', 'isOnline', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().uid == request.auth.uid &&
+        incoming().displayName is string && incoming().displayName.size() >= 1 && incoming().displayName.size() <= 60 &&
+        isValidHandleId(incoming().handle) &&
+        incoming().email is string && incoming().email.size() <= 254 &&
+        incoming().about is string && incoming().about.size() <= 160 &&
+        isValidHexColor(incoming().avatarColor) &&
+        incoming().loginCount is int && incoming().loginCount >= 1 &&
+        incoming().isOnline is bool &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    match /loginLogs/{logId} {
+      allow get, list: if isAdmin() || (isVerified() && resource.data.uid == request.auth.uid);
+
+      allow create: if isVerified() &&
+        isValidId(logId) &&
+        incoming().keys().hasAll([
+          'uid', 'displayName', 'handle', 'email', 'avatarColor',
+          'provider', 'eventType', 'createdAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'id', 'uid', 'displayName', 'handle', 'email', 'avatarColor',
+          'provider', 'eventType', 'authSignInTime', 'deviceSummary',
+          'userAgent', 'platform', 'timezone', 'language', 'screenSize',
+          'isStandaloneApp', 'createdAt'
+        ]) &&
+        incoming().uid == request.auth.uid &&
+        incoming().eventType in ['signup', 'login', 'session_active', 'logout'] &&
+        incoming().createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // 12. System Broadcasts & Persistent Admin Audit Logs
+    // -------------------------------------------------------------------------
+    match /systemBroadcasts/{docId} {
+      allow get: if isVerified() || isAdmin();
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /adminAuditLogs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() && isValidId(logId);
+      allow update, delete: if false;
     }
   }
 }

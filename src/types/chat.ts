@@ -154,7 +154,12 @@ export interface ChatMessage {
   dataPacket?: DataPacket;
   reactions?: Record<string, string>;
   deletedFor?: string[];
+  deletedForAt?: Record<string, Timestamp | null>;
   isDeletedForEveryone?: boolean;
+  originalText?: string;
+  deletedText?: string;
+  deletedBy?: string;
+  deletedAt?: Timestamp | null;
   isEdited?: boolean;
   editedAt?: Timestamp | null;
   createdAt: Timestamp | null;
@@ -194,9 +199,79 @@ export interface GroupMessage {
   dataPacket?: DataPacket;
   reactions?: Record<string, string>;
   deletedFor?: string[];
+  deletedForAt?: Record<string, Timestamp | null>;
   isDeletedForEveryone?: boolean;
+  originalText?: string;
+  deletedText?: string;
+  deletedBy?: string;
+  deletedAt?: Timestamp | null;
   isEdited?: boolean;
   editedAt?: Timestamp | null;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
+}
+
+export interface UserTelemetry {
+  uid: string;
+  displayName: string;
+  handle: string;
+  email: string;
+  about: string;
+  avatarColor: string;
+  provider: string;
+  emailVerified: boolean;
+  accountCreatedAt: string;
+  lastAuthSignInTime: string;
+  lastLoginAt: Timestamp | null;
+  lastActiveAt: Timestamp | null;
+  loginCount: number;
+  lastDevice: string;
+  lastPlatform: string;
+  lastUserAgent: string;
+  lastTimezone: string;
+  lastScreenSize: string;
+  isStandaloneApp: boolean;
+  isOnline: boolean;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export type LoginEventType = 'signup' | 'login' | 'session_active' | 'logout';
+
+export interface LoginLogEntry {
+  id: string;
+  uid: string;
+  displayName: string;
+  handle: string;
+  email: string;
+  avatarColor: string;
+  provider: string;
+  eventType: LoginEventType;
+  authSignInTime: string;
+  deviceSummary: string;
+  userAgent: string;
+  platform: string;
+  timezone: string;
+  language: string;
+  screenSize: string;
+  isStandaloneApp: boolean;
+  createdAt: Timestamp | null;
+}
+
+export interface SystemBroadcast {
+  title: string;
+  message: string;
+  level: 'info' | 'warning' | 'critical';
+  publishedAt: string;
+  publishedBy?: string;
+}
+
+export interface AdminAuditEntry {
+  id: string;
+  timestamp: string;
+  action: string;
+  type: 'auth' | 'lookup' | 'broadcast' | 'system' | 'surveillance';
+  actorUid?: string;
+  actorLabel?: string;
+  createdAt?: Timestamp | null;
 }

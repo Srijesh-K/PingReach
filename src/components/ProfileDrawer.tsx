@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Check, Copy, LogOut, Save, X } from 'lucide-react';
 import { signOut } from 'firebase/auth';
 import { auth } from '../firebase';
-import { updateMyProfile } from '../services/chatService';
+import { recordUserLogout, updateMyProfile } from '../services/chatService';
 import {
   AVATAR_PALETTE,
   DirectChat,
@@ -200,7 +200,10 @@ export function ProfileDrawer({
         <div className="p-6 border-t border-neutral-200">
           <button
             type="button"
-            onClick={() => signOut(auth)}
+            onClick={async () => {
+              await recordUserLogout(profile, privateInfo);
+              await signOut(auth);
+            }}
             className="w-full py-2.5 px-4 bg-neutral-100 hover:bg-red-50 text-neutral-800 hover:text-red-700 text-xs font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
