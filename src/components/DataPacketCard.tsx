@@ -10,6 +10,7 @@ import {
   Film,
   Image as ImageIcon,
   Link2,
+  Mic,
   Music,
 } from 'lucide-react';
 import { DataPacket, MessageKind } from '../types/chat';
@@ -43,9 +44,10 @@ export function DataPacketCard({ kind, packet }: DataPacketCardProps) {
   const mime = packet.fileMimeType?.toLowerCase() || '';
   const fname = packet.fileName?.toLowerCase() || packet.title.toLowerCase();
 
+  const isVoiceNote = packet.category === 'Voice Note';
   const isImage = mime.startsWith('image/') || /\.(png|jpe?g|gif|webp|svg|bmp)$/i.test(fname);
-  const isVideo = mime.startsWith('video/') || /\.(mp4|webm|mov|mkv|avi)$/i.test(fname);
-  const isAudio = mime.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac)$/i.test(fname);
+  const isAudio = isVoiceNote || mime.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac)$/i.test(fname);
+  const isVideo = !isAudio && (mime.startsWith('video/') || /\.(mp4|webm|mov|mkv|avi)$/i.test(fname));
 
   const serializeForClipboard = (): string => {
     if (linkUrl) {
@@ -144,6 +146,8 @@ export function DataPacketCard({ kind, packet }: DataPacketCardProps) {
 
   const Icon = isWebLink
     ? Link2
+    : isVoiceNote
+    ? Mic
     : isImage
     ? ImageIcon
     : isVideo
@@ -166,11 +170,13 @@ export function DataPacketCard({ kind, packet }: DataPacketCardProps) {
           </div>
           <div className="min-w-0">
             <p className="text-xs font-semibold text-[#111B21] truncate">
-              {packet.fileName || packet.title}
+              {isVoiceNote ? packet.title : (packet.fileName || packet.title)}
             </p>
             <p className="text-[11px] text-neutral-500 truncate">
               {isWebLink ? (linkHost ? `Web Link · ${linkHost}` : 'Web Link') : packet.category}
+              {packet.fieldTwoLabel === 'Duration' && packet.fieldTwoValue ? ` · ${packet.fieldTwoValue}` : ''}
               {packet.fieldTwoLabel === 'Size' && packet.fieldTwoValue ? ` · ${packet.fieldTwoValue}` : ''}
+              {packet.fieldThreeLabel === 'Size' && packet.fieldThreeValue ? ` · ${packet.fieldThreeValue}` : ''}
               {packet.codeLanguage ? ` · ${packet.codeLanguage}` : ''}
             </p>
           </div>
