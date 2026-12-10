@@ -115,7 +115,13 @@ async function uploadToFirestoreMedia(
     throw err;
   }
   onProgress?.(100);
-  return `${FIRESTORE_MEDIA_PREFIX}${scope}/${targetId}/${mediaId}`;
+  const mediaRefUrl = `${FIRESTORE_MEDIA_PREFIX}${scope}/${targetId}/${mediaId}`;
+  resolvedUrlCache.set(mediaRefUrl, {
+    url: URL.createObjectURL(file),
+    mimeType: cleanMime,
+    fileName: cleanName,
+  });
+  return mediaRefUrl;
 }
 
 /**
@@ -214,8 +220,15 @@ export async function resolveMediaUrl(
       .map((d) => d.data() as { index: number; data: string })
       .sort((a, b) => a.index - b.index);
 
+    if (sorted.length === 0 || (meta.totalChunks && sorted.length < meta.totalChunks)) {
+      throw new Error('Media chunks are incomplete or missing.');
+    }
+
     const fullBase64 = sorted.map((c) => c.data).join('');
     const blob = base64ToBlob(fullBase64, meta.mimeType || 'application/octet-stream');
+    if (blob.size === 0) {
+      throw new Error('Resolved media payload is empty.');
+    }
     const objectUrl = URL.createObjectURL(blob);
 
     const result = {

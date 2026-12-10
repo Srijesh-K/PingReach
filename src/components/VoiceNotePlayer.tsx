@@ -140,10 +140,18 @@ export function VoiceNotePlayer({ audioUrl, durationLabel, isMine }: VoiceNotePl
         playableSrc = res.url;
         setResolvedSrc(playableSrc);
       }
-      if (audio.src !== playableSrc) {
+      if (audio.getAttribute('src') !== playableSrc && audio.src !== playableSrc) {
         audio.src = playableSrc;
-        audio.load();
       }
+      if (
+        audio.ended ||
+        (Number.isFinite(audio.duration) && audio.duration > 0 && audio.currentTime >= audio.duration - 0.05)
+      ) {
+        audio.currentTime = 0;
+        setCurrentTime(0);
+      }
+      audio.muted = false;
+      audio.volume = 1;
       audio.playbackRate = playbackRate;
       await audio.play();
     } catch (err) {
@@ -189,7 +197,8 @@ export function VoiceNotePlayer({ audioUrl, durationLabel, isMine }: VoiceNotePl
       <audio
         ref={audioRef}
         src={resolvedSrc || undefined}
-        preload="metadata"
+        preload="auto"
+        playsInline
         onLoadedMetadata={(e) => {
           const d = e.currentTarget.duration;
           if (Number.isFinite(d) && d > 0) {
@@ -208,15 +217,18 @@ export function VoiceNotePlayer({ audioUrl, durationLabel, isMine }: VoiceNotePl
         onPlay={() => {
           setIsPlaying(true);
           setIsLoading(false);
+          setHasError(false);
         }}
         onPause={() => {
           setIsPlaying(false);
         }}
-        onEnded={() => {
+        onEnded={(e) => {
+          e.currentTarget.currentTime = 0;
           setIsPlaying(false);
           setCurrentTime(0);
         }}
-        onError={() => {
+        onError={(e) => {
+          if (!e.currentTarget.getAttribute('src')) return;
           setIsPlaying(false);
           setIsLoading(false);
           setHasError(true);

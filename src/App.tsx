@@ -101,6 +101,7 @@ import {
 } from './types/chat';
 import emptyChatImg from './assets/images/empty_chat_workspace_1792852724615.jpg';
 import { uploadChatFile, formatFileSize } from './services/fileUploadService';
+import { startWavVoiceCapture, ActiveVoiceCapture } from './services/voiceRecorderService';
 
 function formatShortTime(ts: Timestamp | null): string {
   if (!ts || typeof ts.toDate !== 'function') return '';
@@ -320,7 +321,9 @@ function WorkspaceApp() {
   const [uploadingFile, setUploadingFile] = useState(false);
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
   const [voiceRecordSeconds, setVoiceRecordSeconds] = useState(0);
+  const [voiceMicLevel, setVoiceMicLevel] = useState(0);
   const [sendingVoiceNote, setSendingVoiceNote] = useState(false);
+  const voiceCaptureRef = useRef<ActiveVoiceCapture | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const voiceChunksRef = useRef<Blob[]>([]);
@@ -835,6 +838,11 @@ function WorkspaceApp() {
       window.clearInterval(voiceTimerRef.current);
       voiceTimerRef.current = null;
     }
+    if (voiceCaptureRef.current) {
+      const cap = voiceCaptureRef.current;
+      voiceCaptureRef.current = null;
+      cap.stop(true).catch(() => {});
+    }
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
       try {
         mediaRecorderRef.current.stop();
@@ -852,6 +860,7 @@ function WorkspaceApp() {
     voiceChunksRef.current = [];
     setIsRecordingVoice(false);
     setVoiceRecordSeconds(0);
+    setVoiceMicLevel(0);
     voiceDurationRef.current = 0;
   };
 
@@ -1154,6 +1163,27 @@ function WorkspaceApp() {
     }
   };
 
+  const uploadVoiceBlob = async (blob: Blob, mime: string, ext: string, durationSecs: number) => {
+    const durationLabel = formatVoiceDuration(Math.max(1, durationSecs));
+    const voiceFile = new File([blob], `voice-note-${Date.now()}.${ext}`, { type: mime });
+
+    setSendingVoiceNote(true);
+    try {
+      await uploadAndSendFilePacket(voiceFile, {
+        categoryOverride: 'Voice Note',
+        titleOverride: `Voice Note (${durationLabel})`,
+        textOverride: `Voice note (${durationLabel})`,
+        durationLabel,
+      });
+      showToast('Voice note sent');
+    } catch (err) {
+      console.error('Voice note upload error:', err);
+      showToast(err instanceof Error ? err.message : 'Failed to send voice note.');
+    } finally {
+      setSendingVoiceNote(false);
+    }
+  };
+
   const startVoiceRecording = async () => {
     if ((!activeChat && !activeGroup) || !profile || isRecordingVoice || sendingVoiceNote) return;
     if (activeChat && isActivePartnerBlocked) {
@@ -1164,25 +1194,70 @@ function WorkspaceApp() {
       showToast(`You are blocked by ${activePartner?.displayName || 'this user'}`);
       return;
     }
-    if (typeof MediaRecorder === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      showToast('Voice recording is not supported in this browser.');
+      return;
+    }
+
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+
+    if (AudioCtx) {
+      let audioContext: AudioContext | null = null;
+      try {
+        // Create & resume inside click gesture so iOS/Safari does not leave AudioContext suspended
+        audioContext = new AudioCtx();
+        if (audioContext.state === 'suspended') {
+          audioContext.resume().catch(() => {});
+        }
+        const capture = await startWavVoiceCapture({
+          audioContext,
+          onLevel: (lvl) => setVoiceMicLevel(lvl),
+        });
+        voiceCaptureRef.current = capture;
+        voiceCancelFlagRef.current = false;
+        voiceDurationRef.current = 0;
+        setVoiceMicLevel(0);
+        setVoiceRecordSeconds(0);
+        setIsRecordingVoice(true);
+
+        voiceTimerRef.current = window.setInterval(() => {
+          voiceDurationRef.current += 1;
+          setVoiceRecordSeconds(voiceDurationRef.current);
+          if (voiceDurationRef.current >= 120) {
+            sendVoiceRecording();
+          }
+        }, 1000);
+        return;
+      } catch (err) {
+        if (audioContext && audioContext.state !== 'closed') {
+          audioContext.close().catch(() => {});
+        }
+        stopVoiceResources();
+        if (err instanceof Error && err.name === 'NotAllowedError') {
+          showToast('Microphone permission denied. Please allow mic access.');
+          return;
+        }
+        if (typeof MediaRecorder === 'undefined') {
+          showToast('Could not access microphone.');
+          return;
+        }
+      }
+    }
+
+    if (typeof MediaRecorder === 'undefined') {
       showToast('Voice recording is not supported in this browser.');
       return;
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
-
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const preferredTypes = [
+        { mime: 'audio/mp4', ext: 'm4a' },
         { mime: 'audio/webm;codecs=opus', ext: 'webm' },
         { mime: 'audio/webm', ext: 'webm' },
         { mime: 'audio/ogg;codecs=opus', ext: 'ogg' },
-        { mime: 'audio/mp4', ext: 'm4a' },
       ];
       const supported = preferredTypes.find((t) => MediaRecorder.isTypeSupported(t.mime));
       const recorder = supported
@@ -1227,6 +1302,7 @@ function WorkspaceApp() {
         voiceChunksRef.current = [];
         setIsRecordingVoice(false);
         setVoiceRecordSeconds(0);
+        setVoiceMicLevel(0);
 
         if (wasCancelled || chunks.length === 0) return;
 
@@ -1235,35 +1311,17 @@ function WorkspaceApp() {
           showToast('Recording was empty. Please try again.');
           return;
         }
-
-        const durationLabel = formatVoiceDuration(Math.max(1, durationSecs));
-        const voiceFile = new File([blob], `voice-note-${Date.now()}.${ext}`, { type: mime });
-
-        setSendingVoiceNote(true);
-        try {
-          await uploadAndSendFilePacket(voiceFile, {
-            categoryOverride: 'Voice Note',
-            titleOverride: `Voice Note (${durationLabel})`,
-            textOverride: `Voice note (${durationLabel})`,
-            durationLabel,
-          });
-          showToast('Voice note sent');
-        } catch (err) {
-          console.error('Voice note upload error:', err);
-          showToast(err instanceof Error ? err.message : 'Failed to send voice note.');
-        } finally {
-          setSendingVoiceNote(false);
-        }
+        await uploadVoiceBlob(blob, mime, ext, durationSecs);
       };
 
-      recorder.start(250);
+      recorder.start();
       setVoiceRecordSeconds(0);
       setIsRecordingVoice(true);
 
       voiceTimerRef.current = window.setInterval(() => {
         voiceDurationRef.current += 1;
         setVoiceRecordSeconds(voiceDurationRef.current);
-        if (voiceDurationRef.current >= 300) {
+        if (voiceDurationRef.current >= 120) {
           sendVoiceRecording();
         }
       }, 1000);
@@ -1282,7 +1340,33 @@ function WorkspaceApp() {
     stopVoiceResources();
   };
 
-  const sendVoiceRecording = () => {
+  const sendVoiceRecording = async () => {
+    if (voiceCaptureRef.current) {
+      const cap = voiceCaptureRef.current;
+      const durationSecs = voiceDurationRef.current;
+      voiceCaptureRef.current = null;
+      if (voiceTimerRef.current) {
+        window.clearInterval(voiceTimerRef.current);
+        voiceTimerRef.current = null;
+      }
+      setIsRecordingVoice(false);
+      setVoiceRecordSeconds(0);
+      setVoiceMicLevel(0);
+      voiceDurationRef.current = 0;
+
+      try {
+        const wavBlob = await cap.stop(false);
+        if (!wavBlob) {
+          showToast('Recording was empty. Please try again.');
+          return;
+        }
+        await uploadVoiceBlob(wavBlob, 'audio/wav', 'wav', durationSecs);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to process voice note.');
+      }
+      return;
+    }
+
     if (!mediaRecorderRef.current || mediaRecorderRef.current.state === 'inactive') return;
     voiceCancelFlagRef.current = false;
     try {
@@ -3275,6 +3359,17 @@ function WorkspaceApp() {
                       <span className="text-xs font-semibold text-[#111B21] truncate">
                         Recording voice note...
                       </span>
+                      <div className="flex items-center gap-0.5 h-4 shrink-0" aria-hidden="true">
+                        {[0.35, 0.7, 1, 0.65, 0.4].map((weight, idx) => (
+                          <span
+                            key={idx}
+                            className="w-1 rounded-full bg-[#008069] transition-all duration-75"
+                            style={{
+                              height: `${Math.max(25, Math.min(100, Math.round(voiceMicLevel * weight * 100)))}%`,
+                            }}
+                          />
+                        ))}
+                      </div>
                     </div>
                     <span className="text-xs font-mono font-bold text-red-600 tabular-nums shrink-0">
                       {formatVoiceDuration(voiceRecordSeconds)}
