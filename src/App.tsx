@@ -1073,7 +1073,12 @@ function WorkspaceApp() {
     const targetId = activeChat ? activeChat.chatId : activeGroup?.groupId;
     if (!targetId || !profile) return;
 
-    const downloadUrl = await uploadChatFile(file, targetId);
+    const downloadUrl = await uploadChatFile(
+      file,
+      targetId,
+      undefined,
+      activeChat ? 'chats' : 'groups'
+    );
     const mime = file.type || '';
     const fname = file.name.toLowerCase();
     const isImg = mime.startsWith('image/') || /\.(png|jpe?g|gif|webp|svg|bmp)$/i.test(fname);
