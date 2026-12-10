@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Pause, Play } from 'lucide-react';
+import { resolveMediaUrl } from '../services/fileUploadService';
 
 interface VoiceNotePlayerProps {
   audioUrl: string;
@@ -55,9 +56,39 @@ export function VoiceNotePlayer({ audioUrl, durationLabel, isMine }: VoiceNotePl
   const [speedIndex, setSpeedIndex] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(() => parseDurationLabel(durationLabel));
+  const [resolvedSrc, setResolvedSrc] = useState<string>(() =>
+    audioUrl.startsWith('firestore-media://') ? '' : audioUrl
+  );
 
   const bars = useMemo(() => buildWaveformBars(audioUrl, 30), [audioUrl]);
   const playbackRate = SPEED_OPTIONS[speedIndex];
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!audioUrl.startsWith('firestore-media://')) {
+      setResolvedSrc(audioUrl);
+      return;
+    }
+
+    setResolvedSrc('');
+    setHasError(false);
+    resolveMediaUrl(audioUrl)
+      .then((res) => {
+        if (!cancelled) {
+          setResolvedSrc(res.url);
+        }
+      })
+      .catch((err) => {
+        console.warn('Could not load voice note:', err);
+        if (!cancelled) {
+          setHasError(true);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [audioUrl]);
 
   useEffect(() => {
     const onOtherVoicePlay = (e: Event) => {
@@ -93,6 +124,16 @@ export function VoiceNotePlayer({ audioUrl, durationLabel, isMine }: VoiceNotePl
     window.dispatchEvent(new CustomEvent(VOICE_PLAY_EVENT, { detail: instanceIdRef.current }));
 
     try {
+      let playableSrc = resolvedSrc;
+      if (!playableSrc) {
+        const res = await resolveMediaUrl(audioUrl);
+        playableSrc = res.url;
+        setResolvedSrc(playableSrc);
+      }
+      if (audio.src !== playableSrc) {
+        audio.src = playableSrc;
+        audio.load();
+      }
       audio.playbackRate = playbackRate;
       await audio.play();
     } catch (err) {
@@ -137,7 +178,7 @@ export function VoiceNotePlayer({ audioUrl, durationLabel, isMine }: VoiceNotePl
     <div className="min-w-[235px] sm:min-w-[270px] max-w-full py-0.5 select-none">
       <audio
         ref={audioRef}
-        src={audioUrl}
+        src={resolvedSrc || undefined}
         preload="metadata"
         onLoadedMetadata={(e) => {
           const d = e.currentTarget.duration;
