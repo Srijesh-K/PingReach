@@ -12,7 +12,6 @@ import {
   Check,
   CheckCheck,
   Copy,
-  Database,
   Download,
   ExternalLink,
   Link2,
@@ -47,7 +46,6 @@ import {
 import { auth } from './firebase';
 import { AdminPage } from './components/AdminPage';
 import { AuthScreen } from './components/AuthScreen';
-import { DataComposerModal } from './components/DataComposerModal';
 import { DataPacketCard } from './components/DataPacketCard';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { NewChatModal } from './components/NewChatModal';
@@ -309,7 +307,6 @@ function WorkspaceApp() {
   const [showNewGroupModal, setShowNewGroupModal] = useState(false);
   const [showGroupInfoModal, setShowGroupInfoModal] = useState(false);
   const [showProfileDrawer, setShowProfileDrawer] = useState(false);
-  const [showDataComposer, setShowDataComposer] = useState(false);
   const [showLinkComposer, setShowLinkComposer] = useState(false);
   const [linkUrlInput, setLinkUrlInput] = useState('');
   const [linkTitleInput, setLinkTitleInput] = useState('');
@@ -2899,7 +2896,7 @@ function WorkspaceApp() {
                     <p className="text-xs text-neutral-500 leading-relaxed">
                       {inChatQuery || starredOnlyInChat
                         ? 'Try clearing your active filter above.'
-                        : 'Type a message below or click Send Data to transfer structured records, JSON/code, or downloadable files.'}
+                        : 'Type a message below, attach a file, share a link, or record a voice note.'}
                     </p>
                   </div>
                 ) : (
@@ -3290,7 +3287,7 @@ function WorkspaceApp() {
                   className="hidden"
                 />
 
-                {/* Desktop / Tablet Attach & Send Data Buttons */}
+                {/* Desktop / Tablet Attach & Send Link Buttons */}
                 <button
                   type="button"
                   disabled={uploadingFile || sendingMessage}
@@ -3304,16 +3301,6 @@ function WorkspaceApp() {
                   ) : (
                     <Paperclip className="w-4 h-4" />
                   )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setShowDataComposer(true)}
-                  title="Send structured data packet or file"
-                  className="hidden sm:inline-flex px-3 py-2.5 bg-white border border-neutral-300 hover:border-[#008069] text-[#111B21] text-xs font-semibold rounded-lg transition-colors items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Database className="w-4 h-4 text-[#008069]" />
-                  <span>Send Data</span>
                 </button>
 
                 <button
@@ -3369,15 +3356,6 @@ function WorkspaceApp() {
                       className="p-1.5 text-[#008069] hover:bg-neutral-100 rounded-full transition-colors cursor-pointer"
                     >
                       <Link2 className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowDataComposer(true)}
-                      title="Send structured data packet or file"
-                      aria-label="Send structured data"
-                      className="p-1.5 text-[#008069] hover:bg-neutral-100 rounded-full transition-colors cursor-pointer"
-                    >
-                      <Database className="w-4 h-4" />
                     </button>
                     <button
                       type="button"
@@ -3504,35 +3482,6 @@ function WorkspaceApp() {
           activeChats={chats}
           onProfileUpdated={(next) => setProfile(next)}
           onClose={() => setShowProfileDrawer(false)}
-        />
-      )}
-
-      {showDataComposer && (activeChat || activeGroup) && (
-        <DataComposerModal
-          partnerName={activeGroup ? activeGroup.name : (activePartner?.displayName || 'Chat')}
-          onClose={() => setShowDataComposer(false)}
-          onSendPacket={async ({ kind, text, dataPacket }) => {
-            if (activeChat) {
-              await sendChatMessage({
-                chat: activeChat,
-                me: profile,
-                kind,
-                text,
-                replyTo,
-                dataPacket,
-              });
-            } else if (activeGroup) {
-              await sendGroupMessage({
-                group: activeGroup,
-                me: profile,
-                kind,
-                text,
-                replyTo,
-                dataPacket,
-              });
-            }
-            setReplyTo(null);
-          }}
         />
       )}
 
