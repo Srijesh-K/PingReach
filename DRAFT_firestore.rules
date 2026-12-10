@@ -306,6 +306,27 @@ service cloud.firestore {
         data.updatedAt == request.time;
     }
 
+    function isValidMediaMeta(data) {
+      return isSignedIn() &&
+        data.keys().hasAll(['senderId', 'fileName', 'mimeType', 'totalChunks', 'createdAt']) &&
+        data.keys().hasOnly(['senderId', 'fileName', 'mimeType', 'totalChunks', 'createdAt']) &&
+        data.senderId == request.auth.uid &&
+        isValidId(data.senderId) &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 160 &&
+        data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 100 &&
+        data.totalChunks is int && data.totalChunks >= 1 && data.totalChunks <= 20 &&
+        data.createdAt == request.time;
+    }
+
+    function isValidMediaChunk(data) {
+      return isSignedIn() &&
+        data.keys().hasAll(['senderId', 'index', 'data']) &&
+        data.keys().hasOnly(['senderId', 'index', 'data']) &&
+        data.senderId == request.auth.uid &&
+        data.index is int && data.index >= 0 && data.index < 20 &&
+        data.data is string && data.data.size() >= 1 && data.data.size() <= 600000;
+    }
+
     // Master Gate relational helpers
     function isParentChatPair(chatId, actorUid, partnerUid) {
       let chatDoc = get(/databases/$(database)/documents/chats/$(chatId));
@@ -723,6 +744,38 @@ service cloud.firestore {
           isValidId(chatId) &&
           isParentChatMember(chatId, request.auth.uid);
       }
+
+      // Direct Chat Chunked Media & Voice Notes Subcollection
+      match /media/{mediaId} {
+        allow get, list: if isVerified() &&
+          isValidId(chatId) &&
+          isValidId(mediaId) &&
+          isParentChatMember(chatId, request.auth.uid);
+
+        allow create: if isVerified() &&
+          isValidId(chatId) &&
+          isValidId(mediaId) &&
+          isParentChatMember(chatId, request.auth.uid) &&
+          isValidMediaMeta(incoming());
+
+        allow update, delete: if false;
+
+        match /chunks/{chunkId} {
+          allow get, list: if isVerified() &&
+            isValidId(chatId) &&
+            isValidId(mediaId) &&
+            isParentChatMember(chatId, request.auth.uid);
+
+          allow create: if isVerified() &&
+            isValidId(chatId) &&
+            isValidId(mediaId) &&
+            isValidId(chunkId) &&
+            isParentChatMember(chatId, request.auth.uid) &&
+            isValidMediaChunk(incoming());
+
+          allow update, delete: if false;
+        }
+      }
     }
 
     // -------------------------------------------------------------------------
@@ -811,6 +864,38 @@ service cloud.firestore {
           request.auth.uid == userId &&
           isValidId(groupId) &&
           isParentGroupMember(groupId, request.auth.uid);
+      }
+
+      // Group Chunked Media & Voice Notes Subcollection
+      match /media/{mediaId} {
+        allow get, list: if isVerified() &&
+          isValidId(groupId) &&
+          isValidId(mediaId) &&
+          isParentGroupMember(groupId, request.auth.uid);
+
+        allow create: if isVerified() &&
+          isValidId(groupId) &&
+          isValidId(mediaId) &&
+          isParentGroupMember(groupId, request.auth.uid) &&
+          isValidMediaMeta(incoming());
+
+        allow update, delete: if false;
+
+        match /chunks/{chunkId} {
+          allow get, list: if isVerified() &&
+            isValidId(groupId) &&
+            isValidId(mediaId) &&
+            isParentGroupMember(groupId, request.auth.uid);
+
+          allow create: if isVerified() &&
+            isValidId(groupId) &&
+            isValidId(mediaId) &&
+            isValidId(chunkId) &&
+            isParentGroupMember(groupId, request.auth.uid) &&
+            isValidMediaChunk(incoming());
+
+          allow update, delete: if false;
+        }
       }
     }
 
