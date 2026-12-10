@@ -1249,6 +1249,7 @@ function WorkspaceApp() {
           });
           showToast('Voice note sent');
         } catch (err) {
+          console.error('Voice note upload error:', err);
           showToast(err instanceof Error ? err.message : 'Failed to send voice note.');
         } finally {
           setSendingVoiceNote(false);
