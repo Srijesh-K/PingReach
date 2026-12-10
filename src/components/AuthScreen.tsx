@@ -6,14 +6,20 @@ import {
   signInWithPopup,
   updateProfile,
 } from 'firebase/auth';
+import { motion, AnimatePresence } from 'motion/react';
 import {
   ArrowRight,
   CheckCircle2,
   Database,
   Lock,
   MessageSquare,
+  Mic,
+  Send,
   ShieldCheck,
   Smartphone,
+  Sparkles,
+  Video,
+  Zap,
 } from 'lucide-react';
 import { auth, FIREBASE_PROJECT_ID, googleProvider } from '../firebase';
 import authHeroImg from '../assets/images/auth_hero_communication_1792852725005.jpg';
@@ -93,14 +99,36 @@ export function AuthScreen({ onOpenAdmin }: AuthScreenProps = {}) {
   };
 
   return (
-    <div className="min-h-screen bg-[#F4F6F5] text-[#111B21] flex flex-col">
+    <div className="relative min-h-screen bg-[#F4F6F5] text-[#111B21] flex flex-col overflow-x-hidden">
+      {/* Subtle drifting ambient background glows */}
+      <div className="pointer-events-none fixed inset-0 overflow-hidden z-0">
+        <motion.div
+          animate={{ x: [0, 35, -20, 0], y: [0, -25, 20, 0], scale: [1, 1.08, 0.96, 1] }}
+          transition={{ duration: 16, repeat: Infinity, ease: 'easeInOut' }}
+          className="absolute -top-24 -left-24 w-96 h-96 rounded-full bg-[#008069]/10 blur-3xl"
+        />
+        <motion.div
+          animate={{ x: [0, -40, 25, 0], y: [0, 30, -20, 0], scale: [1, 0.94, 1.08, 1] }}
+          transition={{ duration: 19, repeat: Infinity, ease: 'easeInOut' }}
+          className="absolute top-1/3 -right-24 w-[28rem] h-[28rem] rounded-full bg-emerald-400/10 blur-3xl"
+        />
+      </div>
+
       {/* Strict 3-Zone Top Bar Contract */}
-      <header className="w-full bg-white border-b border-neutral-200 px-6 lg:px-12 py-4 flex items-center justify-between gap-8">
+      <header className="relative z-10 w-full bg-white/90 backdrop-blur-md border-b border-neutral-200 px-6 lg:px-12 py-4 flex items-center justify-between gap-8">
         <a
           href="#top"
-          className="text-lg font-bold tracking-tight text-[#0B3B31] whitespace-nowrap shrink-0"
+          className="flex items-center gap-2.5 text-lg font-bold tracking-tight text-[#0B3B31] whitespace-nowrap shrink-0 group"
         >
-          WhatsConnect
+          <motion.span
+            animate={{ rotate: [0, -6, 6, 0] }}
+            transition={{ duration: 4, repeat: Infinity, ease: 'easeInOut' }}
+            className="w-8 h-8 rounded-xl bg-[#008069] text-white flex items-center justify-center shadow-sm group-hover:scale-105 transition-transform"
+          >
+            <MessageSquare className="w-4 h-4" />
+          </motion.span>
+          <span>WhatsConnect</span>
+          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true" />
         </a>
 
         <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-neutral-600">
@@ -167,34 +195,50 @@ export function AuthScreen({ onOpenAdmin }: AuthScreenProps = {}) {
       {/* Main 1440px Split Workspace */}
       <main
         id="top"
-        className="flex-1 max-w-[1360px] w-full mx-auto px-6 lg:px-12 py-10 lg:py-14 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-stretch"
+        className="relative z-10 flex-1 max-w-[1360px] w-full mx-auto px-6 lg:px-12 py-10 lg:py-14 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-stretch"
       >
         {/* Left Column: Editorial Product Showcase */}
         <section className="lg:col-span-7 flex flex-col justify-between space-y-8">
-          <div className="space-y-4 max-w-2xl">
-            <p className="text-xs font-semibold text-[#008069] tracking-wide uppercase">
-              Fast · Simple · Secure
-            </p>
+          <motion.div
+            initial={{ opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.45, ease: 'easeOut' }}
+            className="space-y-4 max-w-2xl"
+          >
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#E6F3F0] border border-[#008069]/20 text-xs font-semibold text-[#008069] tracking-wide uppercase">
+              <motion.span
+                animate={{ scale: [1, 1.25, 1], rotate: [0, 12, 0] }}
+                transition={{ duration: 2.6, repeat: Infinity, ease: 'easeInOut' }}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+              </motion.span>
+              <span>Fast · Simple · Secure · Live</span>
+            </div>
             <h1
               className="text-3xl sm:text-4xl lg:text-[2.75rem] font-bold tracking-tight text-[#111B21] leading-[1.15]"
               style={{ textWrap: 'balance' } as React.CSSProperties}
             >
-              Connect & chat instantly.
+              Connect &amp; chat instantly.
             </h1>
-            <p className="text-sm sm:text-base text-neutral-600 leading-relaxed max-w-[50ch]">
-              Sign in with Google. Message anyone, share files, and stay connected in real time.
+            <p className="text-sm sm:text-base text-neutral-600 leading-relaxed max-w-[52ch]">
+              Sign in with Google. Message anyone, send voice notes, jump into video calls, and share files in real time.
             </p>
-          </div>
+          </motion.div>
 
-          {/* Studio Visual with Resilient Fallback */}
-          <div className="relative rounded-xl overflow-hidden border border-neutral-200 bg-neutral-100 aspect-[16/10]">
+          {/* Studio Visual with Animated Floating Feature Badges */}
+          <motion.div
+            initial={{ opacity: 0, y: 20, scale: 0.985 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.55, delay: 0.1, ease: 'easeOut' }}
+            className="relative rounded-2xl overflow-hidden border border-neutral-200/90 bg-neutral-100 aspect-[16/10] shadow-lg shadow-emerald-950/5 group"
+          >
             {!heroBroken ? (
               <img
                 src={authHeroImg}
                 alt="Minimalist oak desk workspace with tablet for direct messaging and correspondence"
                 referrerPolicy="no-referrer"
                 onError={() => setHeroBroken(true)}
-                className="w-full h-full object-cover"
+                className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-[1.03]"
               />
             ) : (
               <div className="w-full h-full bg-gradient-to-br from-[#E6F3F0] via-[#F4F6F5] to-[#E2ECE9] flex flex-col items-center justify-center p-8 text-center">
@@ -207,56 +251,143 @@ export function AuthScreen({ onOpenAdmin }: AuthScreenProps = {}) {
                 </p>
               </div>
             )}
-            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/45 to-transparent p-6 text-white">
-              <p className="text-sm font-semibold">
-                Built for fast personal chats and clean person-to-person data handoffs
+
+            {/* Floating Live Voice Note Pill */}
+            <motion.div
+              animate={{ y: [0, -7, 0] }}
+              transition={{ duration: 3.4, repeat: Infinity, ease: 'easeInOut' }}
+              className="hidden sm:flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white/95 backdrop-blur-md border border-neutral-200/90 shadow-lg absolute top-4 left-4"
+            >
+              <span className="w-7 h-7 rounded-full bg-[#008069] text-white flex items-center justify-center shrink-0">
+                <Mic className="w-3.5 h-3.5" />
+              </span>
+              <div className="flex items-end gap-[3px] h-4" aria-hidden="true">
+                {[0.55, 0.95, 0.45, 0.85, 0.65, 1, 0.5].map((h, i) => (
+                  <span
+                    key={i}
+                    className="w-[3px] rounded-full bg-[#008069] animate-eq-bar"
+                    style={{ height: `${Math.round(h * 14)}px`, animationDelay: `${i * 0.12}s` }}
+                  />
+                ))}
+              </div>
+              <span className="text-[11px] font-semibold text-[#111B21] tabular-nums">Voice Note</span>
+            </motion.div>
+
+            {/* Floating Live Video Call Pill */}
+            <motion.div
+              animate={{ y: [0, 7, 0] }}
+              transition={{ duration: 3.8, repeat: Infinity, ease: 'easeInOut', delay: 0.4 }}
+              className="hidden sm:flex items-center gap-2 px-3 py-2 rounded-xl bg-[#111B21]/90 backdrop-blur-md border border-white/15 shadow-lg absolute top-4 right-4 text-white"
+            >
+              <motion.span
+                animate={{ scale: [1, 1.15, 1] }}
+                transition={{ duration: 1.8, repeat: Infinity, ease: 'easeInOut' }}
+                className="w-6 h-6 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center"
+              >
+                <Video className="w-3.5 h-3.5" />
+              </motion.span>
+              <span className="text-[11px] font-semibold">HD Video &amp; Audio</span>
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" aria-hidden="true" />
+            </motion.div>
+
+            {/* Floating Real-Time Send Badge */}
+            <motion.div
+              animate={{ x: [0, 5, 0], y: [0, -5, 0] }}
+              transition={{ duration: 4.2, repeat: Infinity, ease: 'easeInOut', delay: 0.7 }}
+              className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/95 backdrop-blur-md border border-emerald-200 shadow-md absolute bottom-20 right-4 text-[#008069]"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span className="text-[11px] font-semibold">Instant Delivery</span>
+            </motion.div>
+
+            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent p-6 text-white">
+              <p className="text-sm font-semibold flex items-center gap-2">
+                <Zap className="w-4 h-4 text-emerald-400 shrink-0 animate-pulse" />
+                <span>Built for fast personal chats, voice notes, video calls &amp; data handoffs</span>
               </p>
               <p className="text-xs text-white/80 mt-1">
-                Live read receipts · Structured key-value cards · Instant file packet downloads
+                Live read receipts · Typing indicators · Voice waveforms · Instant file transfers
               </p>
             </div>
-          </div>
+          </motion.div>
 
-          {/* Feature Highlights Strip */}
+          {/* Animated Feature Highlights Strip */}
           <div
             id="features"
-            className="grid grid-cols-1 sm:grid-cols-3 gap-6 pt-2 border-t border-neutral-200"
+            className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-neutral-200"
           >
-            <div id="how-it-works" className="space-y-1.5">
+            <motion.div
+              id="how-it-works"
+              whileHover={{ y: -4 }}
+              transition={{ type: 'spring', stiffness: 320, damping: 22 }}
+              className="p-3.5 rounded-xl bg-white/80 border border-neutral-200/80 hover:border-[#008069]/40 hover:shadow-md transition-shadow space-y-1.5 group"
+            >
               <div className="flex items-center gap-2 text-sm font-semibold text-[#111B21]">
-                <CheckCircle2 className="w-4 h-4 text-[#008069] shrink-0" />
+                <motion.span
+                  whileHover={{ rotate: 12, scale: 1.15 }}
+                  className="w-7 h-7 rounded-lg bg-[#E6F3F0] text-[#008069] flex items-center justify-center shrink-0"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                </motion.span>
                 <span>1-Click Google Login</span>
               </div>
               <p className="text-xs text-neutral-600 leading-relaxed">
                 Create a new account or sign back in automatically using verified Google Auth.
               </p>
-            </div>
+            </motion.div>
 
-            <div id="data-transfer" className="space-y-1.5">
+            <motion.div
+              id="data-transfer"
+              whileHover={{ y: -4 }}
+              transition={{ type: 'spring', stiffness: 320, damping: 22 }}
+              className="p-3.5 rounded-xl bg-white/80 border border-neutral-200/80 hover:border-[#008069]/40 hover:shadow-md transition-shadow space-y-1.5 group"
+            >
               <div className="flex items-center gap-2 text-sm font-semibold text-[#111B21]">
-                <Database className="w-4 h-4 text-[#008069] shrink-0" />
-                <span>Structured Data Packets</span>
+                <motion.span
+                  animate={{ y: [0, -2, 0] }}
+                  transition={{ duration: 2.4, repeat: Infinity, ease: 'easeInOut' }}
+                  className="w-7 h-7 rounded-lg bg-[#E6F3F0] text-[#008069] flex items-center justify-center shrink-0"
+                >
+                  <Database className="w-4 h-4" />
+                </motion.span>
+                <span>Voice, Media &amp; Data</span>
               </div>
               <p className="text-xs text-neutral-600 leading-relaxed">
-                Send labeled records, JSON/SQL/code snippets, or text/CSV files directly in chat.
+                Send voice notes, video calls, clickable links, code snippets, or files directly in chat.
               </p>
-            </div>
+            </motion.div>
 
-            <div id="security" className="space-y-1.5">
+            <motion.div
+              id="security"
+              whileHover={{ y: -4 }}
+              transition={{ type: 'spring', stiffness: 320, damping: 22 }}
+              className="p-3.5 rounded-xl bg-white/80 border border-neutral-200/80 hover:border-[#008069]/40 hover:shadow-md transition-shadow space-y-1.5 group"
+            >
               <div className="flex items-center gap-2 text-sm font-semibold text-[#111B21]">
-                <ShieldCheck className="w-4 h-4 text-[#008069] shrink-0" />
+                <motion.span
+                  animate={{ scale: [1, 1.08, 1] }}
+                  transition={{ duration: 2.8, repeat: Infinity, ease: 'easeInOut' }}
+                  className="w-7 h-7 rounded-lg bg-[#E6F3F0] text-[#008069] flex items-center justify-center shrink-0"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                </motion.span>
                 <span>Private Email Isolation</span>
               </div>
               <p className="text-xs text-neutral-600 leading-relaxed">
                 Find contacts via SHA-256 email hash or handle without exposing private directories.
               </p>
-            </div>
+            </motion.div>
           </div>
         </section>
 
         {/* Right Column: Authentication Card */}
-        <section className="lg:col-span-5 flex flex-col justify-center">
-          <div className="bg-white border border-neutral-200 rounded-xl p-7 sm:p-9 space-y-6">
+        <motion.section
+          initial={{ opacity: 0, x: 20 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ duration: 0.5, delay: 0.12, ease: 'easeOut' }}
+          className="lg:col-span-5 flex flex-col justify-center"
+        >
+          <div className="bg-white/95 backdrop-blur-sm border border-neutral-200 rounded-2xl p-7 sm:p-9 space-y-6 shadow-xl shadow-emerald-950/5 hover:border-[#008069]/35 transition-colors">
             {/* Segmented Mode Control */}
             <div className="grid grid-cols-2 gap-1 p-1 bg-[#F0F2F5] rounded-lg">
               <button
@@ -302,11 +433,13 @@ export function AuthScreen({ onOpenAdmin }: AuthScreenProps = {}) {
 
             {/* Primary Google Authentication CTA */}
             <div className="space-y-3">
-              <button
+              <motion.button
                 type="button"
+                whileHover={{ scale: 1.015 }}
+                whileTap={{ scale: 0.985 }}
                 onClick={handleGoogleContinue}
                 disabled={busy}
-                className="w-full py-3 px-4 bg-[#008069] hover:bg-[#006D59] text-white font-semibold text-sm rounded-lg transition-colors flex items-center justify-center gap-3 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                className="w-full py-3 px-4 bg-[#008069] hover:bg-[#006D59] text-white font-semibold text-sm rounded-lg transition-colors flex items-center justify-center gap-3 cursor-pointer disabled:opacity-60 whitespace-nowrap shadow-md shadow-[#008069]/20 group"
               >
                 <span className="w-5 h-5 rounded-sm bg-white flex items-center justify-center shrink-0">
                   <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" aria-hidden="true">
@@ -335,8 +468,8 @@ export function AuthScreen({ onOpenAdmin }: AuthScreenProps = {}) {
                       ? 'Continue with Google'
                       : 'Sign up with Google'}
                 </span>
-                <ArrowRight className="w-4 h-4 ml-auto opacity-80" />
-              </button>
+                <ArrowRight className="w-4 h-4 ml-auto opacity-80 group-hover:translate-x-1 transition-transform" />
+              </motion.button>
 
               <p className="text-xs text-neutral-500 text-center">
                 Works for both new and existing users · Verified Google account
@@ -360,8 +493,16 @@ export function AuthScreen({ onOpenAdmin }: AuthScreenProps = {}) {
                 <span className="text-neutral-400">{showEmailForm ? '−' : '+'}</span>
               </button>
 
+              <AnimatePresence initial={false}>
               {showEmailForm && (
-                <form onSubmit={handleEmailSubmit} className="space-y-3.5">
+                <motion.form
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={{ duration: 0.25, ease: 'easeOut' }}
+                  onSubmit={handleEmailSubmit}
+                  className="space-y-3.5 overflow-hidden"
+                >
                   {authTab === 'signup' && (
                     <div>
                       <label className="block text-xs font-medium text-neutral-700 mb-1">
@@ -416,8 +557,9 @@ export function AuthScreen({ onOpenAdmin }: AuthScreenProps = {}) {
                   >
                     {authTab === 'signin' ? 'Sign In with Email' : 'Create Email Account'}
                   </button>
-                </form>
+                </motion.form>
               )}
+              </AnimatePresence>
             </div>
 
             {errorMessage && (
@@ -462,7 +604,7 @@ export function AuthScreen({ onOpenAdmin }: AuthScreenProps = {}) {
               )}
             </div>
           </div>
-        </section>
+        </motion.section>
       </main>
     </div>
   );
