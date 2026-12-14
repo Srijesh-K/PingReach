@@ -26,6 +26,8 @@ import {
   Paperclip,
   Pencil,
   Phone,
+  Pin,
+  PinOff,
   Plus,
   RefreshCw,
   Reply,
@@ -70,6 +72,7 @@ import {
   ensureUserAccount,
   markChatAndMessagesRead,
   markGroupRead,
+  pinConversationMessage,
   recordUserLoginAndTelemetry,
   recordUserLogout,
   savePersonToContacts,
@@ -89,6 +92,7 @@ import {
   toggleMessageReaction,
   toggleMessageStar,
   unblockUser,
+  unpinConversationMessage,
   updateMyProfile,
 } from './services/chatService';
 import {
@@ -99,6 +103,7 @@ import {
   DirectChat,
   GroupChat,
   GroupMessage,
+  PinDuration,
   PrivateUserInfo,
   PublicProfile,
   TypingStatusEntry,
@@ -374,6 +379,16 @@ function WorkspaceApp() {
     mode: 'me' | 'everyone';
   } | null>(null);
   const [deletedMsgIds, setDeletedMsgIds] = useState<Set<string>>(new Set());
+
+  // Pin Message States (1 hr / 24 hrs / Never)
+  const [pinModalMessage, setPinModalMessage] = useState<ChatMessage | GroupMessage | null>(null);
+  const [pinDurationChoice, setPinDurationChoice] = useState<PinDuration>('24h');
+  const [pinBusy, setPinBusy] = useState(false);
+  const [pinnedCycleIndex, setPinnedCycleIndex] = useState(0);
+  const [pinNowMs, setPinNowMs] = useState(() => Date.now());
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+  const messageRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const highlightTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (profile?.uid) {
@@ -790,6 +805,40 @@ function WorkspaceApp() {
     });
   }, [messages, groupMessages, inChatQuery, starredOnlyInChat, profile, activeChat, activeGroup, clearedAtMap, deletedMsgIds]);
 
+  const isMessageActivelyPinned = (msg: ChatMessage | GroupMessage, nowMs: number): boolean => {
+    if (!msg.isPinned || msg.isDeletedForEveryone || msg.dataPacket?.title === 'block_event') {
+      return false;
+    }
+    if (msg.pinnedUntil && typeof msg.pinnedUntil.toMillis === 'function') {
+      return msg.pinnedUntil.toMillis() > nowMs;
+    }
+    return true;
+  };
+
+  const activePinnedMessages = useMemo(() => {
+    const pinned = visibleMessages.filter((m) => isMessageActivelyPinned(m, pinNowMs));
+    return pinned.sort((a, b) => {
+      const aMs = a.pinnedAt?.toMillis?.() ?? a.updatedAt?.toMillis?.() ?? 0;
+      const bMs = b.pinnedAt?.toMillis?.() ?? b.updatedAt?.toMillis?.() ?? 0;
+      return bMs - aMs;
+    });
+  }, [visibleMessages, pinNowMs]);
+
+  useEffect(() => {
+    setPinnedCycleIndex(0);
+  }, [selectedChatId, selectedGroupId, activePinnedMessages.length]);
+
+  useEffect(() => {
+    const hasExpiringPin = visibleMessages.some(
+      (m) => m.isPinned && m.pinnedUntil && typeof m.pinnedUntil.toMillis === 'function'
+    );
+    if (!hasExpiringPin) return;
+    const interval = window.setInterval(() => {
+      setPinNowMs(Date.now());
+    }, 30000);
+    return () => window.clearInterval(interval);
+  }, [visibleMessages]);
+
   const handleStartChatWithPerson = async (person: {
     uid: string;
     handle: string;
@@ -907,6 +956,95 @@ function WorkspaceApp() {
     setEditingMessage(null);
     setDraftText('');
     clearMyTypingStatus();
+  };
+
+  const openPinDurationModal = (msg: ChatMessage | GroupMessage) => {
+    if (msg.isDeletedForEveryone || msg.dataPacket?.title === 'block_event') return;
+    setPinDurationChoice('24h');
+    setPinModalMessage(msg);
+    setContextMenu(null);
+  };
+
+  const handleConfirmPinMessage = async () => {
+    if (!pinModalMessage || !profile || pinBusy) return;
+    const targetId = activeChat ? activeChat.chatId : activeGroup?.groupId;
+    if (!targetId) return;
+    const collectionName: 'chats' | 'groups' = activeChat ? 'chats' : 'groups';
+
+    setPinBusy(true);
+    try {
+      await pinConversationMessage({
+        collectionName,
+        targetId,
+        messageId: pinModalMessage.id,
+        me: profile,
+        duration: pinDurationChoice,
+      });
+      setPinNowMs(Date.now());
+      const durationText =
+        pinDurationChoice === '1h'
+          ? '1 hour'
+          : pinDurationChoice === '24h'
+            ? '24 hours'
+            : 'forever';
+      showToast(`Pinned message (${durationText})`);
+      setPinModalMessage(null);
+    } catch (err) {
+      console.error('Failed to pin message:', err);
+      const msg = err instanceof Error ? err.message : '';
+      showToast(
+        msg.toLowerCase().includes('permission')
+          ? 'Pinning requires deploying updated firestore.rules.'
+          : 'Could not pin message. Please try again.'
+      );
+    } finally {
+      setPinBusy(false);
+    }
+  };
+
+  const handleUnpinMessage = async (msg: ChatMessage | GroupMessage) => {
+    const targetId = activeChat ? activeChat.chatId : activeGroup?.groupId;
+    if (!targetId) return;
+    const collectionName: 'chats' | 'groups' = activeChat ? 'chats' : 'groups';
+    setContextMenu(null);
+    try {
+      await unpinConversationMessage({
+        collectionName,
+        targetId,
+        messageId: msg.id,
+      });
+      showToast('Message unpinned');
+    } catch (err) {
+      console.error('Failed to unpin message:', err);
+      showToast('Could not unpin message.');
+    }
+  };
+
+  const scrollToPinnedMessage = (msgId: string) => {
+    const el = messageRefs.current[msgId];
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setHighlightedMsgId(msgId);
+    if (highlightTimerRef.current) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedMsgId(null);
+    }, 1600);
+  };
+
+  const formatPinRemainingLabel = (msg: ChatMessage | GroupMessage): string => {
+    if (!msg.pinnedUntil || msg.pinDuration === 'never') {
+      return 'Pinned · Always';
+    }
+    const msLeft = Math.max(0, msg.pinnedUntil.toMillis() - pinNowMs);
+    const minsLeft = Math.ceil(msLeft / 60000);
+    if (minsLeft >= 60) {
+      const hrs = Math.floor(minsLeft / 60);
+      const remMins = minsLeft % 60;
+      return remMins > 0 ? `Expires in ${hrs}h ${remMins}m` : `Expires in ${hrs}h`;
+    }
+    return `Expires in ${Math.max(1, minsLeft)}m`;
   };
 
   const handleSendText = async (e?: React.FormEvent) => {
@@ -2962,6 +3100,68 @@ function WorkspaceApp() {
                 </div>
               )}
 
+              {/* Always-on-Top Pinned Message Banner */}
+              {activePinnedMessages.length > 0 && (() => {
+                const safeIdx = pinnedCycleIndex % activePinnedMessages.length;
+                const currentPin = activePinnedMessages[safeIdx];
+                const pinSenderLabel =
+                  currentPin.senderId === profile.uid
+                    ? 'You'
+                    : activeGroup
+                      ? (currentPin as GroupMessage).senderName || 'Member'
+                      : activePartner?.displayName || 'User';
+
+                return (
+                  <div className="px-3 sm:px-6 py-2 bg-white/95 border-b border-emerald-200/80 flex items-center justify-between gap-3 shrink-0 shadow-2xs z-10">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        scrollToPinnedMessage(currentPin.id);
+                        if (activePinnedMessages.length > 1) {
+                          setPinnedCycleIndex((prev) => (prev + 1) % activePinnedMessages.length);
+                        }
+                      }}
+                      className="flex-1 min-w-0 flex items-center gap-2.5 text-left cursor-pointer group"
+                      title={
+                        activePinnedMessages.length > 1
+                          ? 'Click to jump to pinned message & cycle pins'
+                          : 'Click to jump to pinned message'
+                      }
+                    >
+                      <div className="w-7 h-7 rounded-lg bg-[#008069]/10 text-[#008069] flex items-center justify-center shrink-0">
+                        <Pin className="w-3.5 h-3.5" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 text-[11px] font-semibold text-[#008069]">
+                          <span>
+                            Pinned {activePinnedMessages.length > 1 ? `(${safeIdx + 1}/${activePinnedMessages.length})` : 'Message'}
+                          </span>
+                          <span className="text-neutral-400 font-normal">·</span>
+                          <span className="text-[10px] font-medium text-neutral-500 truncate">
+                            {formatPinRemainingLabel(currentPin)}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#111B21] truncate group-hover:text-[#008069] transition-colors">
+                          <span className="font-semibold">{pinSenderLabel}: </span>
+                          {currentPin.text}
+                        </p>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleUnpinMessage(currentPin)}
+                      title="Unpin message"
+                      aria-label="Unpin message"
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-neutral-600 hover:text-red-600 hover:bg-red-50 transition-colors inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                    >
+                      <PinOff className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Unpin</span>
+                    </button>
+                  </div>
+                );
+              })()}
+
               {/* Messages Stream */}
               <div
                 ref={messagesContainerRef}
@@ -3016,14 +3216,21 @@ function WorkspaceApp() {
                       );
                     }
 
+                    const isPinnedActive = isMessageActivelyPinned(msg, pinNowMs);
+
                     return (
                       <div
                         key={msg.id}
+                        ref={(el) => {
+                          messageRefs.current[msg.id] = el;
+                        }}
                         className={`flex ${isMine ? 'justify-end' : 'justify-start'} group`}
                       >
                         <div
                           onContextMenu={(e) => handleMessageContextMenu(e, msg as ChatMessage)}
-                          className={`relative max-w-[88%] sm:max-w-[72%] rounded-xl px-3.5 py-2.5 border transition-shadow cursor-default select-text ${
+                          className={`relative max-w-[88%] sm:max-w-[72%] rounded-xl px-3.5 py-2.5 border transition-all cursor-default select-text ${
+                            highlightedMsgId === msg.id ? 'ring-2 ring-[#008069] shadow-md' : ''
+                          } ${
                             msg.isDeletedForEveryone
                               ? 'bg-neutral-100/90 border-neutral-200 text-neutral-500'
                               : isMine
@@ -3172,6 +3379,21 @@ function WorkspaceApp() {
                                     <span>Edit</span>
                                   </button>
                                 )}
+
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    isPinnedActive ? handleUnpinMessage(msg) : openPinDurationModal(msg)
+                                  }
+                                  title={isPinnedActive ? 'Unpin message' : 'Pin message'}
+                                  className={`transition-opacity cursor-pointer inline-flex items-center gap-0.5 ${
+                                    isPinnedActive
+                                      ? 'text-[#008069] opacity-100'
+                                      : 'opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-[#008069]'
+                                  }`}
+                                >
+                                  <Pin className="w-3 h-3" />
+                                </button>
 
                                 {activeChat && (
                                   <button
@@ -3836,6 +4058,30 @@ function WorkspaceApp() {
             </button>
           )}
 
+          {!contextMenu.message.isDeletedForEveryone && (
+            <button
+              type="button"
+              onClick={() =>
+                isMessageActivelyPinned(contextMenu.message, pinNowMs)
+                  ? handleUnpinMessage(contextMenu.message)
+                  : openPinDurationModal(contextMenu.message)
+              }
+              className="w-full px-3.5 py-2 text-left text-neutral-700 hover:bg-[#F5F6F6] flex items-center gap-2.5 cursor-pointer transition-colors"
+            >
+              {isMessageActivelyPinned(contextMenu.message, pinNowMs) ? (
+                <>
+                  <PinOff className="w-4 h-4 text-red-500" />
+                  <span>Unpin Message</span>
+                </>
+              ) : (
+                <>
+                  <Pin className="w-4 h-4 text-[#008069]" />
+                  <span>Pin Message</span>
+                </>
+              )}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => {
@@ -3899,6 +4145,77 @@ function WorkspaceApp() {
               <span>Delete for everyone</span>
             </button>
           )}
+        </div>
+      )}
+
+      {/* Pin Duration Modal (1 hr / 24 hrs / Never) */}
+      {pinModalMessage && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-neutral-200 space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full bg-[#E6F3F0] flex items-center justify-center text-[#008069] shrink-0">
+                <Pin className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-[#111B21]">
+                  Choose how long your pin lasts
+                </h3>
+                <p className="text-xs text-neutral-500">
+                  Pinned messages stay displayed at the top of the chat.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              {[
+                { value: '1h' as PinDuration, label: '1 hour', desc: 'Automatically unpins after 1 hour' },
+                { value: '24h' as PinDuration, label: '24 hours', desc: 'Automatically unpins after 24 hours' },
+                { value: 'never' as PinDuration, label: 'Never (Always pinned)', desc: 'Stays pinned until you unpin it' },
+              ].map((opt) => (
+                <label
+                  key={opt.value}
+                  className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition-colors ${
+                    pinDurationChoice === opt.value
+                      ? 'bg-[#E6F3F0]/60 border-[#008069]'
+                      : 'bg-neutral-50 border-neutral-200 hover:bg-neutral-100'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="pinDuration"
+                    value={opt.value}
+                    checked={pinDurationChoice === opt.value}
+                    onChange={() => setPinDurationChoice(opt.value)}
+                    className="mt-0.5 accent-[#008069]"
+                  />
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-[#111B21]">{opt.label}</p>
+                    <p className="text-[11px] text-neutral-500">{opt.desc}</p>
+                  </div>
+                </label>
+              ))}
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                disabled={pinBusy}
+                onClick={() => setPinModalMessage(null)}
+                className="px-4 py-2 text-xs font-semibold text-neutral-700 bg-neutral-100 hover:bg-neutral-200 rounded-lg cursor-pointer transition-colors disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={pinBusy}
+                onClick={handleConfirmPinMessage}
+                className="px-4 py-2 text-xs font-semibold text-white bg-[#008069] hover:bg-[#006D59] rounded-lg cursor-pointer transition-colors inline-flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <Pin className="w-3.5 h-3.5" />
+                <span>{pinBusy ? 'Pinning...' : 'Pin Message'}</span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
