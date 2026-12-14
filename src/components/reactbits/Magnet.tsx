@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useRef } from 'react';
 
 export interface MagnetProps {
   children: React.ReactNode;
@@ -16,11 +16,10 @@ export const Magnet: React.FC<MagnetProps> = ({
   className = '',
 }) => {
   const magnetRef = useRef<HTMLDivElement>(null);
-  const [position, setPosition] = useState({ x: 0, y: 0 });
-  const [isActive, setIsActive] = useState(false);
+  const innerRef = useRef<HTMLDivElement>(null);
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (disabled || !magnetRef.current) return;
+    if (disabled || !magnetRef.current || !innerRef.current) return;
     const rect = magnetRef.current.getBoundingClientRect();
     const centerX = rect.left + rect.width / 2;
     const centerY = rect.top + rect.height / 2;
@@ -29,20 +28,20 @@ export const Magnet: React.FC<MagnetProps> = ({
     const distY = Math.abs(centerY - e.clientY);
 
     if (distX < rect.width / 2 + padding && distY < rect.height / 2 + padding) {
-      setIsActive(true);
-      setPosition({
-        x: (e.clientX - centerX) / magnetStrength,
-        y: (e.clientY - centerY) / magnetStrength,
-      });
+      const x = (e.clientX - centerX) / magnetStrength;
+      const y = (e.clientY - centerY) / magnetStrength;
+      innerRef.current.style.transition = 'transform 0.16s ease-out';
+      innerRef.current.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
     } else {
-      setIsActive(false);
-      setPosition({ x: 0, y: 0 });
+      innerRef.current.style.transition = 'transform 0.35s cubic-bezier(0.22, 1, 0.36, 1)';
+      innerRef.current.style.transform = 'translate3d(0, 0, 0)';
     }
   };
 
   const handleMouseLeave = () => {
-    setIsActive(false);
-    setPosition({ x: 0, y: 0 });
+    if (!innerRef.current) return;
+    innerRef.current.style.transition = 'transform 0.35s cubic-bezier(0.22, 1, 0.36, 1)';
+    innerRef.current.style.transform = 'translate3d(0, 0, 0)';
   };
 
   return (
@@ -52,14 +51,7 @@ export const Magnet: React.FC<MagnetProps> = ({
       onMouseLeave={handleMouseLeave}
       className={`inline-block ${className}`}
     >
-      <div
-        style={{
-          transform: `translate3d(${position.x}px, ${position.y}px, 0)`,
-          transition: isActive ? 'transform 0.18s ease-out' : 'transform 0.42s cubic-bezier(0.22, 1, 0.36, 1)',
-        }}
-      >
-        {children}
-      </div>
+      <div ref={innerRef}>{children}</div>
     </div>
   );
 };

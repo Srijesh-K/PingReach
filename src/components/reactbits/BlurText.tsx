@@ -1,5 +1,4 @@
-import React from 'react';
-import { motion } from 'motion/react';
+import React, { useEffect, useState } from 'react';
 
 export interface BlurTextProps {
   text: string;
@@ -11,31 +10,36 @@ export interface BlurTextProps {
 
 export const BlurText: React.FC<BlurTextProps> = ({
   text,
-  delay = 70,
+  delay = 55,
   animateBy = 'words',
   direction = 'top',
   className = '',
 }) => {
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    const id = window.requestAnimationFrame(() => setVisible(true));
+    return () => window.cancelAnimationFrame(id);
+  }, []);
+
   const elements = animateBy === 'words' ? text.split(' ') : text.split('');
-  const yOffset = direction === 'top' ? -14 : 14;
+  const yStart = direction === 'top' ? '-10px' : '10px';
 
   return (
     <span className={`inline-flex flex-wrap ${className}`}>
       {elements.map((segment, index) => (
-        <motion.span
+        <span
           key={`${segment}-${index}`}
-          initial={{ filter: 'blur(10px)', opacity: 0, y: yOffset }}
-          animate={{ filter: 'blur(0px)', opacity: 1, y: 0 }}
-          transition={{
-            duration: 0.48,
-            delay: (index * delay) / 1000,
-            ease: [0.22, 1, 0.36, 1],
+          className="inline-block transition-[transform,opacity] duration-500 ease-out"
+          style={{
+            opacity: visible ? 1 : 0,
+            transform: visible ? 'translate3d(0, 0, 0)' : `translate3d(0, ${yStart}, 0)`,
+            transitionDelay: `${index * delay}ms`,
           }}
-          className="inline-block will-change-[transform,filter,opacity]"
         >
           {segment}
           {animateBy === 'words' && index < elements.length - 1 ? '\u00A0' : ''}
-        </motion.span>
+        </span>
       ))}
     </span>
   );
