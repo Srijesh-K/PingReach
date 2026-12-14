@@ -6,7 +6,6 @@ import {
   signInWithPopup,
   updateProfile,
 } from 'firebase/auth';
-import { motion, AnimatePresence } from 'motion/react';
 import {
   ArrowRight,
   CheckCheck,
@@ -162,18 +161,14 @@ export function AuthScreen({ onOpenAdmin }: AuthScreenProps = {}) {
     <div id="top" className="min-h-screen bg-[#F4F6F5] text-[#111B21] flex flex-col">
       {/* Dark Emerald Obsidian Hero + Floating Glass Nav + Above-the-Fold 3D Stage */}
       <div className="relative bg-gradient-to-br from-[#051410] via-[#09241D] to-[#0E3329] text-white overflow-hidden">
-        {/* Ambient Moving Orbs & Grid Texture */}
-        <div className="pointer-events-none absolute inset-0 overflow-hidden">
-          <motion.div
-            animate={{ x: [0, 45, -25, 0], y: [0, -30, 20, 0], scale: [1, 1.1, 0.95, 1] }}
-            transition={{ duration: 15, repeat: Infinity, ease: 'easeInOut' }}
-            className="absolute -top-28 -left-24 w-[28rem] h-[28rem] rounded-full bg-emerald-500/20 blur-3xl"
-          />
-          <motion.div
-            animate={{ x: [0, -40, 25, 0], y: [0, 35, -20, 0], scale: [1, 0.92, 1.08, 1] }}
-            transition={{ duration: 18, repeat: Infinity, ease: 'easeInOut' }}
-            className="absolute -bottom-24 right-0 w-[30rem] h-[30rem] rounded-full bg-teal-400/15 blur-3xl"
-          />
+        {/* Static CSS Radial Glows & Grid Texture (Zero Continuous GPU Rasterization) */}
+        <div
+          className="pointer-events-none absolute inset-0 overflow-hidden"
+          style={{
+            backgroundImage:
+              'radial-gradient(600px circle at 12% 10%, rgba(16, 185, 129, 0.16), transparent 65%), radial-gradient(640px circle at 88% 82%, rgba(20, 184, 166, 0.12), transparent 65%)',
+          }}
+        >
           <div
             className="absolute inset-0 opacity-[0.07]"
             style={{
@@ -183,22 +178,18 @@ export function AuthScreen({ onOpenAdmin }: AuthScreenProps = {}) {
           />
         </div>
 
-        {/* Floating Glass Pill Header */}
+        {/* Floating Pill Header */}
         <div className="relative z-20 max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-10 pt-4 sm:pt-6">
-          <header className="w-full rounded-2xl bg-white/10 backdrop-blur-xl border border-white/15 px-4 sm:px-6 py-3 flex items-center justify-between gap-4 shadow-xl shadow-black/20">
+          <header className="w-full rounded-2xl bg-[#0B241D]/95 border border-white/15 px-4 sm:px-6 py-3 flex items-center justify-between gap-4 shadow-xl shadow-black/20">
             <a
               href="#top"
               className="flex items-center gap-2.5 text-base sm:text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0 group"
             >
-              <motion.span
-                animate={{ rotate: [0, -6, 6, 0] }}
-                transition={{ duration: 4, repeat: Infinity, ease: 'easeInOut' }}
-                className="w-8 h-8 rounded-xl bg-emerald-500 text-[#051410] flex items-center justify-center shadow-md group-hover:scale-105 transition-transform"
-              >
+              <span className="w-8 h-8 rounded-xl bg-emerald-500 text-[#051410] flex items-center justify-center shadow-md group-hover:scale-105 group-hover:-rotate-6 transition-transform">
                 <MessageSquare className="w-4 h-4" />
-              </motion.span>
+              </span>
               <span>WhatsConnect</span>
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" aria-hidden="true" />
+              <span className="w-2 h-2 rounded-full bg-emerald-400" aria-hidden="true" />
             </a>
 
             <nav className="hidden md:flex items-center gap-6 text-xs font-medium text-emerald-100/80">
@@ -266,12 +257,7 @@ export function AuthScreen({ onOpenAdmin }: AuthScreenProps = {}) {
           <section className="lg:col-span-7 flex flex-col space-y-6">
             <div className="space-y-4">
               <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-emerald-400/15 border border-emerald-400/30 text-xs font-semibold text-emerald-300 tracking-wide uppercase">
-                <motion.span
-                  animate={{ scale: [1, 1.25, 1], rotate: [0, 15, 0] }}
-                  transition={{ duration: 2.6, repeat: Infinity, ease: 'easeInOut' }}
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                </motion.span>
+                <Sparkles className="w-3.5 h-3.5" />
                 <span>Live Chat · Voice Notes · HD Video · Data Packets</span>
               </div>
 
@@ -279,7 +265,7 @@ export function AuthScreen({ onOpenAdmin }: AuthScreenProps = {}) {
                 className="text-3xl sm:text-5xl font-bold tracking-tight text-white leading-[1.1]"
                 style={{ textWrap: 'balance' } as React.CSSProperties}
               >
-                <BlurText text="Talk, stream & share without friction." animateBy="words" direction="top" delay={75} />
+                <BlurText text="Talk, stream & share without friction." animateBy="words" direction="top" delay={55} />
               </h1>
 
               <p className="text-sm sm:text-base text-emerald-100/75 leading-relaxed max-w-[54ch]">
@@ -290,26 +276,16 @@ export function AuthScreen({ onOpenAdmin }: AuthScreenProps = {}) {
             {/* 3D CircularCarousel Right Above the Fold */}
             <div
               id="showcase-3d"
-              className="relative rounded-3xl bg-black/25 backdrop-blur-md border border-white/10 px-3 pt-4 pb-5 shadow-2xl"
+              className="relative rounded-3xl bg-[#061813]/90 border border-white/10 px-3 pt-4 pb-5 shadow-2xl"
             >
-              {/* Floating Live Activity Pills */}
               <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-1">
                 <span className="inline-flex items-center gap-2 text-[11px] font-semibold text-emerald-200/80">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" aria-hidden="true" />
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" aria-hidden="true" />
                   <span>Interactive 3D Ring — drag to spin, click any card</span>
                 </span>
-                <div className="flex items-center gap-1.5 text-[11px] text-emerald-300/90 font-mono">
-                  <span className="inline-flex items-end gap-[2px] h-3" aria-hidden="true">
-                    {[0.5, 1, 0.4, 0.85, 0.6].map((h, i) => (
-                      <span
-                        key={i}
-                        className="w-[2.5px] rounded-full bg-emerald-400 animate-eq-bar"
-                        style={{ height: `${Math.round(h * 11)}px`, animationDelay: `${i * 0.12}s` }}
-                      />
-                    ))}
-                  </span>
-                  <span>Live Sync</span>
-                </div>
+                <span className="text-[11px] text-emerald-300/90 font-mono">
+                  Live Sync
+                </span>
               </div>
 
               <div className="w-full h-[290px] sm:h-[320px] relative">
@@ -383,12 +359,7 @@ export function AuthScreen({ onOpenAdmin }: AuthScreenProps = {}) {
           </section>
 
           {/* Right 5 Cols: High-Contrast Elevated Sign-In Panel */}
-          <motion.section
-            initial={{ opacity: 0, y: 22 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.45, delay: 0.1, ease: 'easeOut' }}
-            className="lg:col-span-5 flex flex-col justify-center"
-          >
+          <section className="lg:col-span-5 flex flex-col justify-center">
             <div className="bg-white text-[#111B21] rounded-3xl p-6 sm:p-8 space-y-6 shadow-2xl shadow-black/35 border border-white/60">
               {/* Segmented Mode Control with Animated Pill */}
               <div className="grid grid-cols-2 gap-1 p-1 bg-[#F0F2F5] rounded-xl relative">
@@ -440,13 +411,11 @@ export function AuthScreen({ onOpenAdmin }: AuthScreenProps = {}) {
               {/* Primary Google CTA wrapped in Magnet */}
               <div className="space-y-3">
                 <Magnet padding={50} magnetStrength={6} className="w-full">
-                  <motion.button
+                  <button
                     type="button"
-                    whileHover={{ scale: 1.015 }}
-                    whileTap={{ scale: 0.985 }}
                     onClick={handleGoogleContinue}
                     disabled={busy}
-                    className="w-full py-3.5 px-4 bg-[#008069] hover:bg-[#006D59] text-white font-semibold text-sm rounded-xl transition-colors flex items-center justify-center gap-3 cursor-pointer disabled:opacity-60 whitespace-nowrap shadow-lg shadow-[#008069]/25 group"
+                    className="w-full py-3.5 px-4 bg-[#008069] hover:bg-[#006D59] active:scale-[0.985] text-white font-semibold text-sm rounded-xl transition-all flex items-center justify-center gap-3 cursor-pointer disabled:opacity-60 whitespace-nowrap shadow-lg shadow-[#008069]/25 group"
                   >
                     <span className="w-5 h-5 rounded-sm bg-white flex items-center justify-center shrink-0">
                       <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" aria-hidden="true">
@@ -476,7 +445,7 @@ export function AuthScreen({ onOpenAdmin }: AuthScreenProps = {}) {
                           : 'Sign up with Google'}
                     </span>
                     <ArrowRight className="w-4 h-4 ml-auto opacity-80 group-hover:translate-x-1 transition-transform" />
-                  </motion.button>
+                  </button>
                 </Magnet>
 
                 <p className="text-xs text-neutral-500 text-center">
@@ -501,16 +470,8 @@ export function AuthScreen({ onOpenAdmin }: AuthScreenProps = {}) {
                   <span className="text-neutral-400">{showEmailForm ? '−' : '+'}</span>
                 </button>
 
-                <AnimatePresence initial={false}>
-                  {showEmailForm && (
-                    <motion.form
-                      initial={{ opacity: 0, height: 0 }}
-                      animate={{ opacity: 1, height: 'auto' }}
-                      exit={{ opacity: 0, height: 0 }}
-                      transition={{ duration: 0.25, ease: 'easeOut' }}
-                      onSubmit={handleEmailSubmit}
-                      className="space-y-3.5 overflow-hidden"
-                    >
+                {showEmailForm && (
+                  <form onSubmit={handleEmailSubmit} className="space-y-3.5">
                       {authTab === 'signup' && (
                         <div>
                           <label className="block text-xs font-medium text-neutral-700 mb-1">
@@ -565,9 +526,8 @@ export function AuthScreen({ onOpenAdmin }: AuthScreenProps = {}) {
                       >
                         {authTab === 'signin' ? 'Sign In with Email' : 'Create Email Account'}
                       </button>
-                    </motion.form>
-                  )}
-                </AnimatePresence>
+                  </form>
+                )}
               </div>
 
               {errorMessage && (
@@ -612,7 +572,7 @@ export function AuthScreen({ onOpenAdmin }: AuthScreenProps = {}) {
                 )}
               </div>
             </div>
-          </motion.section>
+          </section>
         </main>
       </div>
 
@@ -694,13 +654,9 @@ export function AuthScreen({ onOpenAdmin }: AuthScreenProps = {}) {
           {/* Bento Card 2: Video Calls */}
           <SpotlightCard className="md:col-span-2 rounded-2xl bg-white border border-neutral-200 p-6 shadow-xs hover:shadow-md transition-all flex flex-col justify-between space-y-4">
             <div className="flex items-center justify-between">
-              <motion.span
-                animate={{ scale: [1, 1.08, 1] }}
-                transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
-                className="w-10 h-10 rounded-xl bg-[#E6F3F0] text-[#008069] flex items-center justify-center"
-              >
+              <span className="w-10 h-10 rounded-xl bg-[#E6F3F0] text-[#008069] flex items-center justify-center">
                 <Video className="w-5 h-5" />
-              </motion.span>
+              </span>
               <span className="text-[10px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full bg-emerald-50 text-[#008069] border border-emerald-200">
                 TURN + ICE Ready
               </span>
@@ -716,13 +672,9 @@ export function AuthScreen({ onOpenAdmin }: AuthScreenProps = {}) {
           {/* Bento Card 3: Structured Data & File Handoffs */}
           <SpotlightCard className="md:col-span-2 rounded-2xl bg-white border border-neutral-200 p-6 shadow-xs hover:shadow-md transition-all flex flex-col justify-between space-y-4">
             <div className="flex items-center justify-between">
-              <motion.span
-                animate={{ y: [0, -3, 0] }}
-                transition={{ duration: 2.5, repeat: Infinity, ease: 'easeInOut' }}
-                className="w-10 h-10 rounded-xl bg-[#E6F3F0] text-[#008069] flex items-center justify-center"
-              >
+              <span className="w-10 h-10 rounded-xl bg-[#E6F3F0] text-[#008069] flex items-center justify-center">
                 <Database className="w-5 h-5" />
-              </motion.span>
+              </span>
               <Send className="w-4 h-4 text-[#008069]" />
             </div>
             <div className="space-y-1.5">
