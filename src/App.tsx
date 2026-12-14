@@ -6,7 +6,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, sendEmailVerification, signOut, User } from 'firebase/auth';
 import { Timestamp } from 'firebase/firestore';
-import { motion } from 'motion/react';
 import {
   ArrowLeft,
   Ban,
@@ -2551,49 +2550,38 @@ function WorkspaceApp() {
               title="Click anywhere to open your messages"
               className="flex-1 bg-[#F8FAF9] flex flex-col items-center justify-center p-8 text-center cursor-pointer select-none group"
             >
-              <motion.div
-                initial={{ opacity: 0, y: 14 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.4, ease: 'easeOut' }}
+              <div
                 className="max-w-md w-full space-y-6"
                 onClick={(e) => {
                   // Keep child actions functioning while allowing empty card click
                 }}
               >
                 <div className="relative w-48 h-48 mx-auto flex items-center justify-center">
-                  {/* Floating Moving Feature Icons around Workspace Card */}
-                  <motion.div
-                    animate={{ y: [0, -7, 0], rotate: [0, 6, 0] }}
-                    transition={{ duration: 3.2, repeat: Infinity, ease: 'easeInOut' }}
-                    className="w-9 h-9 rounded-xl bg-white border border-neutral-200 shadow-md flex items-center justify-center text-[#008069] absolute -top-1 -left-2 z-10"
+                  {/* Static Feature Badges with smooth hover lift */}
+                  <div
+                    className="w-9 h-9 rounded-xl bg-white border border-neutral-200 shadow-md flex items-center justify-center text-[#008069] absolute -top-1 -left-2 z-10 transition-transform group-hover:-translate-y-1"
                     aria-hidden="true"
                   >
                     <MessageSquare className="w-4 h-4" />
-                  </motion.div>
-                  <motion.div
-                    animate={{ y: [0, 6, 0], rotate: [0, -6, 0] }}
-                    transition={{ duration: 3.6, repeat: Infinity, ease: 'easeInOut', delay: 0.4 }}
-                    className="w-9 h-9 rounded-xl bg-[#008069] shadow-md flex items-center justify-center text-white absolute -top-2 -right-2 z-10"
+                  </div>
+                  <div
+                    className="w-9 h-9 rounded-xl bg-[#008069] shadow-md flex items-center justify-center text-white absolute -top-2 -right-2 z-10 transition-transform group-hover:-translate-y-1"
                     aria-hidden="true"
                   >
                     <Mic className="w-4 h-4" />
-                  </motion.div>
-                  <motion.div
-                    animate={{ x: [0, 5, 0], y: [0, -5, 0] }}
-                    transition={{ duration: 4.0, repeat: Infinity, ease: 'easeInOut', delay: 0.8 }}
-                    className="w-8 h-8 rounded-full bg-white border border-neutral-200 shadow-md flex items-center justify-center text-emerald-600 absolute bottom-2 -left-3 z-10"
+                  </div>
+                  <div
+                    className="w-8 h-8 rounded-full bg-white border border-neutral-200 shadow-md flex items-center justify-center text-emerald-600 absolute bottom-2 -left-3 z-10 transition-transform group-hover:translate-y-0.5"
                     aria-hidden="true"
                   >
                     <Video className="w-4 h-4" />
-                  </motion.div>
-                  <motion.div
-                    animate={{ x: [0, -5, 0], y: [0, 5, 0] }}
-                    transition={{ duration: 3.5, repeat: Infinity, ease: 'easeInOut', delay: 0.2 }}
-                    className="w-8 h-8 rounded-full bg-white border border-neutral-200 shadow-md flex items-center justify-center text-amber-500 absolute bottom-1 -right-2 z-10"
+                  </div>
+                  <div
+                    className="w-8 h-8 rounded-full bg-white border border-neutral-200 shadow-md flex items-center justify-center text-amber-500 absolute bottom-1 -right-2 z-10 transition-transform group-hover:translate-y-0.5"
                     aria-hidden="true"
                   >
                     <Smile className="w-4 h-4" />
-                  </motion.div>
+                  </div>
 
                   <div className="w-40 h-40 rounded-2xl overflow-hidden border border-neutral-200 bg-white group-hover:shadow-lg transition-all group-hover:scale-[1.03]">
                     {!emptyImgBroken ? (
@@ -2718,7 +2706,7 @@ function WorkspaceApp() {
                     ]}
                   />
                 </div>
-              </motion.div>
+              </div>
             </div>
           ) : (
             /* Active Chat or Group Window */
@@ -3031,7 +3019,7 @@ function WorkspaceApp() {
                     return (
                       <div
                         key={msg.id}
-                        className={`flex ${isMine ? 'justify-end' : 'justify-start'} group animate-msg-in`}
+                        className={`flex ${isMine ? 'justify-end' : 'justify-start'} group`}
                       >
                         <div
                           onContextMenu={(e) => handleMessageContextMenu(e, msg as ChatMessage)}
