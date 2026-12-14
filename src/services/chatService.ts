@@ -26,6 +26,7 @@ import {
   GroupMessage,
   LoginEventType,
   MessageKind,
+  PinDuration,
   PrivateUserInfo,
   PublicProfile,
   SystemBroadcast,
@@ -1399,6 +1400,59 @@ export async function editSentMessage(params: {
       isEdited: true,
       editedAt: now,
       updatedAt: now,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function pinConversationMessage(params: {
+  collectionName: 'chats' | 'groups';
+  targetId: string;
+  messageId: string;
+  me: PublicProfile;
+  duration: PinDuration;
+}): Promise<void> {
+  const path = `${params.collectionName}/${params.targetId}/messages/${params.messageId}`;
+  const now = serverTimestamp();
+  const durationMs =
+    params.duration === '1h'
+      ? 60 * 60 * 1000
+      : params.duration === '24h'
+        ? 24 * 60 * 60 * 1000
+        : null;
+  const pinnedUntil = durationMs !== null ? Timestamp.fromMillis(Date.now() + durationMs) : null;
+
+  try {
+    await updateDoc(doc(db, params.collectionName, params.targetId, 'messages', params.messageId), {
+      isPinned: true,
+      pinnedBy: params.me.uid,
+      pinnedByName: clampString(params.me.displayName, VALIDATION_RULES.DISPLAY_NAME_MAX) || 'User',
+      pinnedAt: now,
+      pinnedUntil,
+      pinDuration: params.duration,
+      updatedAt: now,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function unpinConversationMessage(params: {
+  collectionName: 'chats' | 'groups';
+  targetId: string;
+  messageId: string;
+}): Promise<void> {
+  const path = `${params.collectionName}/${params.targetId}/messages/${params.messageId}`;
+  try {
+    await updateDoc(doc(db, params.collectionName, params.targetId, 'messages', params.messageId), {
+      isPinned: false,
+      pinnedBy: null,
+      pinnedByName: null,
+      pinnedAt: null,
+      pinnedUntil: null,
+      pinDuration: null,
+      updatedAt: serverTimestamp(),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);

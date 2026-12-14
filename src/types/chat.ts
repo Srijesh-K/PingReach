@@ -46,6 +46,7 @@ export const AVATAR_PALETTE = [
 export type MessageKind = 'text' | 'data_record' | 'code_snippet' | 'file_packet';
 export type ChatSummaryKind = 'none' | MessageKind;
 export type DeliveryStatus = 'sent' | 'read';
+export type PinDuration = '1h' | '24h' | 'never';
 
 export interface PublicProfile {
   uid: string;
@@ -162,6 +163,12 @@ export interface ChatMessage {
   deletedAt?: Timestamp | null;
   isEdited?: boolean;
   editedAt?: Timestamp | null;
+  isPinned?: boolean;
+  pinnedBy?: string | null;
+  pinnedByName?: string | null;
+  pinnedAt?: Timestamp | null;
+  pinnedUntil?: Timestamp | null;
+  pinDuration?: PinDuration | null;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
 }
@@ -207,6 +214,12 @@ export interface GroupMessage {
   deletedAt?: Timestamp | null;
   isEdited?: boolean;
   editedAt?: Timestamp | null;
+  isPinned?: boolean;
+  pinnedBy?: string | null;
+  pinnedByName?: string | null;
+  pinnedAt?: Timestamp | null;
+  pinnedUntil?: Timestamp | null;
+  pinDuration?: PinDuration | null;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
 }
