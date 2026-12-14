@@ -215,6 +215,7 @@ service cloud.firestore {
           'deletedFor', 'deletedForAt', 'isDeletedForEveryone',
           'originalText', 'deletedText', 'deletedBy', 'deletedAt',
           'isEdited', 'editedAt',
+          'isPinned', 'pinnedBy', 'pinnedByName', 'pinnedAt', 'pinnedUntil', 'pinDuration',
           'createdAt', 'updatedAt'
         ]) &&
         (data.senderId == request.auth.uid || data.recipientId == request.auth.uid) &&
@@ -241,6 +242,12 @@ service cloud.firestore {
         (!('deletedAt' in data) || data.deletedAt is timestamp) &&
         (!('isEdited' in data) || data.isEdited is bool) &&
         (!('editedAt' in data) || data.editedAt is timestamp) &&
+        (!('isPinned' in data) || data.isPinned is bool) &&
+        (!('pinnedBy' in data) || data.pinnedBy == null || isValidId(data.pinnedBy)) &&
+        (!('pinnedByName' in data) || data.pinnedByName == null || (data.pinnedByName is string && data.pinnedByName.size() <= 60)) &&
+        (!('pinnedAt' in data) || data.pinnedAt == null || data.pinnedAt is timestamp) &&
+        (!('pinnedUntil' in data) || data.pinnedUntil == null || data.pinnedUntil is timestamp) &&
+        (!('pinDuration' in data) || data.pinDuration == null || data.pinDuration in ['1h', '24h', 'never']) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -289,7 +296,9 @@ service cloud.firestore {
           'kind', 'text', 'replyToText', 'replyToSender', 'dataPacket', 'reactions',
           'deletedFor', 'deletedForAt', 'isDeletedForEveryone',
           'originalText', 'deletedText', 'deletedBy', 'deletedAt',
-          'isEdited', 'editedAt', 'createdAt', 'updatedAt'
+          'isEdited', 'editedAt',
+          'isPinned', 'pinnedBy', 'pinnedByName', 'pinnedAt', 'pinnedUntil', 'pinDuration',
+          'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.groupId) &&
         isValidId(data.senderId) &&
@@ -310,6 +319,12 @@ service cloud.firestore {
         (!('deletedAt' in data) || data.deletedAt is timestamp) &&
         (!('isEdited' in data) || data.isEdited is bool) &&
         (!('editedAt' in data) || data.editedAt is timestamp) &&
+        (!('isPinned' in data) || data.isPinned is bool) &&
+        (!('pinnedBy' in data) || data.pinnedBy == null || isValidId(data.pinnedBy)) &&
+        (!('pinnedByName' in data) || data.pinnedByName == null || (data.pinnedByName is string && data.pinnedByName.size() <= 60)) &&
+        (!('pinnedAt' in data) || data.pinnedAt == null || data.pinnedAt is timestamp) &&
+        (!('pinnedUntil' in data) || data.pinnedUntil == null || data.pinnedUntil is timestamp) &&
+        (!('pinDuration' in data) || data.pinDuration == null || data.pinDuration in ['1h', '24h', 'never']) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -742,6 +757,13 @@ service cloud.firestore {
               incoming().isEdited == true &&
               incoming().editedAt == request.time &&
               incoming().diff(existing()).affectedKeys().hasOnly(['text', 'originalText', 'isEdited', 'editedAt', 'updatedAt'])
+            ) ||
+            // Action 8: PinOrUnpinMessage (Chat Member)
+            (
+              (!('isDeletedForEveryone' in existing()) || existing().isDeletedForEveryone == false) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'isPinned', 'pinnedBy', 'pinnedByName', 'pinnedAt', 'pinnedUntil', 'pinDuration', 'updatedAt'
+              ])
             )
           ) &&
           isParentChatMember(chatId, request.auth.uid);
