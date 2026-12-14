@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 
 export interface CircularCarouselItem {
   src?: string;
@@ -81,6 +81,12 @@ export const CircularCarousel: React.FC<CircularCarouselProps> = ({
     return Math.round(minRadius / Math.max(0.35, curve));
   }, [count, cardWidth, gap, stretch, curve]);
 
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const cardRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const mediaRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const shadeRefs = useRef<(HTMLDivElement | null)[]>([]);
+
   const rotationRef = useRef<number>(0);
   const velocityRef = useRef<number>(0);
   const targetRotationRef = useRef<number | null>(null);
@@ -88,16 +94,70 @@ export const CircularCarousel: React.FC<CircularCarouselProps> = ({
   const lastXRef = useRef<number>(0);
   const dragDistanceRef = useRef<number>(0);
   const isHoveredRef = useRef<boolean>(false);
-  const [renderRotation, setRenderRotation] = useState(0);
-  const [entered, setEntered] = useState(intro !== 'rise');
+  const isVisibleRef = useRef<boolean>(true);
 
   useEffect(() => {
-    if (intro !== 'rise') return;
-    const t = window.setTimeout(() => setEntered(true), 40);
-    return () => window.clearTimeout(t);
-  }, [intro]);
+    const stage = stageRef.current;
+    if (!stage) return;
+    if (intro === 'rise') {
+      const id = window.requestAnimationFrame(() => {
+        stage.style.opacity = '1';
+        stage.style.transform = `translate3d(0, 0, 0) rotateX(${tilt}deg)`;
+      });
+      return () => window.cancelAnimationFrame(id);
+    }
+    stage.style.opacity = '1';
+    stage.style.transform = `translate3d(0, 0, 0) rotateX(${tilt}deg)`;
+  }, [intro, tilt]);
 
   useEffect(() => {
+    const container = containerRef.current;
+    if (!container || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        isVisibleRef.current = entries[0]?.isIntersecting ?? true;
+      },
+      { threshold: 0.05 }
+    );
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const applyTransforms = (rotation: number) => {
+      for (let idx = 0; idx < count; idx++) {
+        const cardEl = cardRefs.current[idx];
+        if (!cardEl) continue;
+
+        const itemAngle = idx * stepAngle + rotation;
+        const relDeg = normalizeDeg(itemAngle);
+        const rad = (relDeg * Math.PI) / 180;
+        const depthRatio = (1 - Math.cos(rad)) * 0.5;
+        const opacity = Math.max(0.18, 1 - depthRatio * depthFade);
+        const shadeAlpha = depthRatio * innerShade * 0.72;
+        const parallaxShift = Math.sin(rad) * parallax * 24;
+        const zIndex = Math.round((1 - depthRatio) * 100);
+
+        cardEl.style.transform =
+          preset === 'cylinder'
+            ? `rotateY(${itemAngle.toFixed(2)}deg) translateZ(${radius}px)`
+            : `translateX(${(Math.sin(rad) * radius).toFixed(1)}px) translateZ(${(Math.cos(rad) * radius - radius).toFixed(1)}px) rotateY(${(relDeg * 0.35).toFixed(2)}deg)`;
+        cardEl.style.opacity = opacity.toFixed(3);
+        cardEl.style.zIndex = String(zIndex);
+
+        const mediaEl = mediaRefs.current[idx];
+        if (mediaEl) {
+          mediaEl.style.transform = `translate3d(${parallaxShift.toFixed(1)}px, 0, 0)`;
+        }
+        const shadeEl = shadeRefs.current[idx];
+        if (shadeEl) {
+          shadeEl.style.opacity = shadeAlpha.toFixed(3);
+        }
+      }
+    };
+
+    applyTransforms(rotationRef.current);
+
     let rafId = 0;
     let lastTime = performance.now();
 
@@ -105,38 +165,62 @@ export const CircularCarousel: React.FC<CircularCarouselProps> = ({
       const dt = Math.min(0.05, (now - lastTime) / 1000);
       lastTime = now;
 
-      if (!isDraggingRef.current) {
-        if (targetRotationRef.current !== null) {
-          const diff = targetRotationRef.current - rotationRef.current;
-          rotationRef.current += diff * Math.min(1, dt * 8);
-          if (Math.abs(diff) < 0.08) {
-            rotationRef.current = targetRotationRef.current;
-            targetRotationRef.current = null;
-          }
-        } else {
-          if (Math.abs(velocityRef.current) > 0.05) {
+      if (!document.hidden && isVisibleRef.current) {
+        let changed = false;
+
+        if (!isDraggingRef.current) {
+          if (targetRotationRef.current !== null) {
+            const diff = targetRotationRef.current - rotationRef.current;
+            rotationRef.current += diff * Math.min(1, dt * 8);
+            changed = true;
+            if (Math.abs(diff) < 0.08) {
+              rotationRef.current = targetRotationRef.current;
+              targetRotationRef.current = null;
+            }
+          } else if (Math.abs(velocityRef.current) > 0.05) {
             rotationRef.current += velocityRef.current * dt;
             const decay = Math.pow(0.06 + (1 - momentum) * 0.25, dt * 3);
             velocityRef.current *= decay;
+            changed = true;
             if (snap && Math.abs(velocityRef.current) < 4) {
               velocityRef.current = 0;
-              const nearest = Math.round(rotationRef.current / stepAngle) * stepAngle;
-              targetRotationRef.current = nearest;
+              targetRotationRef.current =
+                Math.round(rotationRef.current / stepAngle) * stepAngle;
             }
           } else if (autoplay === 'drift' && !(pauseOnHover && isHoveredRef.current)) {
             const dir = direction === 'left' ? -1 : 1;
             rotationRef.current += dir * speed * dt;
+            changed = true;
           }
+        } else {
+          changed = true;
+        }
+
+        if (changed) {
+          applyTransforms(rotationRef.current);
         }
       }
 
-      setRenderRotation(rotationRef.current);
       rafId = window.requestAnimationFrame(tick);
     };
 
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [autoplay, direction, momentum, pauseOnHover, snap, speed, stepAngle]);
+  }, [
+    autoplay,
+    count,
+    depthFade,
+    direction,
+    innerShade,
+    momentum,
+    parallax,
+    pauseOnHover,
+    preset,
+    radius,
+    snap,
+    speed,
+    stepAngle,
+  ]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!draggable) return;
@@ -182,6 +266,7 @@ export const CircularCarousel: React.FC<CircularCarouselProps> = ({
 
   return (
     <div
+      ref={containerRef}
       className="relative w-full h-full flex items-center justify-center overflow-hidden select-none touch-pan-y"
       style={{
         perspective: `${perspective}px`,
@@ -199,112 +284,100 @@ export const CircularCarousel: React.FC<CircularCarouselProps> = ({
       onPointerCancel={handlePointerUp}
     >
       <div
-        className="relative transition-all duration-700 ease-out"
+        ref={stageRef}
+        className="relative transition-[opacity,transform] duration-500 ease-out will-change-transform"
         style={{
           width: `${cardWidth}px`,
           height: `${cardHeight}px`,
           transformStyle: 'preserve-3d',
-          opacity: entered ? 1 : 0,
-          transform: `translateY(${entered ? 0 : 28}px) rotateX(${tilt}deg)`,
+          opacity: intro === 'rise' ? 0 : 1,
+          transform: `translate3d(0, ${intro === 'rise' ? 24 : 0}px, 0) rotateX(${tilt}deg)`,
         }}
       >
-        {items.map((item, idx) => {
-          const itemAngle = idx * stepAngle + renderRotation;
-          const relDeg = normalizeDeg(itemAngle);
-          const rad = (relDeg * Math.PI) / 180;
-          const depthRatio = (1 - Math.cos(rad)) / 2; // 0 = frontmost, 1 = backmost
-          const opacity = Math.max(0.18, 1 - depthRatio * depthFade);
-          const shadeAlpha = depthRatio * innerShade * 0.72;
-          const parallaxShift = Math.sin(rad) * parallax * 28;
-          const zIndex = Math.round((1 - depthRatio) * 100);
-
-          const cardTransform =
-            preset === 'cylinder'
-              ? `rotateY(${itemAngle}deg) translateZ(${radius}px)`
-              : `translateX(${Math.sin(rad) * radius}px) translateZ(${Math.cos(rad) * radius - radius}px) rotateY(${relDeg * 0.35}deg)`;
-
-          return (
-            <div
-              key={`${item.alt}-${idx}`}
-              onClick={() => focusCard(idx)}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  focusCard(idx);
-                }
-              }}
-              aria-label={item.title || item.alt}
-              className="absolute inset-0 overflow-hidden shadow-xl border border-white/25 transition-shadow hover:border-emerald-300/80"
-              style={{
-                borderRadius: `${cornerRadius}px`,
-                transform: cardTransform,
-                opacity,
-                zIndex,
-                backfaceVisibility: 'hidden',
-                background: item.gradient || 'linear-gradient(135deg, #0b3b31 0%, #008069 100%)',
-              }}
-            >
-              {item.src ? (
+        {items.map((item, idx) => (
+          <div
+            key={`${item.alt}-${idx}`}
+            ref={(el) => {
+              cardRefs.current[idx] = el;
+            }}
+            onClick={() => focusCard(idx)}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                focusCard(idx);
+              }
+            }}
+            aria-label={item.title || item.alt}
+            className="absolute inset-0 overflow-hidden shadow-lg border border-white/25 hover:border-emerald-300/80 will-change-[transform,opacity]"
+            style={{
+              borderRadius: `${cornerRadius}px`,
+              backfaceVisibility: 'hidden',
+              background: item.gradient || 'linear-gradient(135deg, #0b3b31 0%, #008069 100%)',
+            }}
+          >
+            {item.src ? (
+              <div
+                ref={(el) => {
+                  mediaRefs.current[idx] = el;
+                }}
+                className="w-full h-full scale-110 will-change-transform"
+              >
                 <img
                   src={item.src}
                   alt={item.alt}
                   draggable={false}
                   className="w-full h-full object-cover pointer-events-none"
-                  style={{
-                    transform: `scale(1.12) translateX(${parallaxShift}px)`,
-                  }}
                 />
-              ) : (
-                <div
-                  className="w-full h-full flex flex-col items-center justify-center p-5 text-white text-center"
-                  style={{
-                    transform: `translateX(${parallaxShift * 0.45}px)`,
-                  }}
-                >
-                  {item.icon && (
-                    <div className="w-12 h-12 rounded-2xl bg-white/15 backdrop-blur-md border border-white/25 flex items-center justify-center mb-3 shadow-inner">
-                      {item.icon}
-                    </div>
-                  )}
-                  {item.badge && (
-                    <span className="px-2.5 py-0.5 rounded-full bg-white/15 border border-white/20 text-[10px] font-semibold uppercase tracking-wider mb-2">
-                      {item.badge}
-                    </span>
-                  )}
-                  {item.title && (
-                    <p className="text-base font-bold tracking-tight">{item.title}</p>
-                  )}
-                  {item.subtitle && (
-                    <p className="text-xs text-white/80 mt-1 leading-snug">{item.subtitle}</p>
-                  )}
-                </div>
-              )}
+              </div>
+            ) : (
+              <div
+                ref={(el) => {
+                  mediaRefs.current[idx] = el;
+                }}
+                className="w-full h-full flex flex-col items-center justify-center p-5 text-white text-center will-change-transform"
+              >
+                {item.icon && (
+                  <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center mb-3">
+                    {item.icon}
+                  </div>
+                )}
+                {item.badge && (
+                  <span className="px-2.5 py-0.5 rounded-full bg-white/15 border border-white/20 text-[10px] font-semibold uppercase tracking-wider mb-2">
+                    {item.badge}
+                  </span>
+                )}
+                {item.title && (
+                  <p className="text-base font-bold tracking-tight">{item.title}</p>
+                )}
+                {item.subtitle && (
+                  <p className="text-xs text-white/80 mt-1 leading-snug">{item.subtitle}</p>
+                )}
+              </div>
+            )}
 
-              {/* Inner depth shading */}
-              {shadeAlpha > 0.01 && (
-                <div
-                  className="absolute inset-0 pointer-events-none"
-                  style={{
-                    backgroundColor: fadeColor,
-                    opacity: shadeAlpha,
-                  }}
-                />
-              )}
+            <div
+              ref={(el) => {
+                shadeRefs.current[idx] = el;
+              }}
+              className="absolute inset-0 pointer-events-none"
+              style={{
+                backgroundColor: fadeColor,
+                opacity: 0,
+              }}
+            />
 
-              {/* Optional bottom caption overlay for image cards */}
-              {captions && item.src && (item.title || item.subtitle) && (
-                <div className="absolute inset-x-0 bottom-0 p-3.5 bg-gradient-to-t from-black/85 via-black/45 to-transparent text-white">
-                  {item.title && <p className="text-xs font-bold truncate">{item.title}</p>}
-                  {item.subtitle && (
-                    <p className="text-[11px] text-white/80 truncate">{item.subtitle}</p>
-                  )}
-                </div>
-              )}
-            </div>
-          );
-        })}
+            {captions && item.src && (item.title || item.subtitle) && (
+              <div className="absolute inset-x-0 bottom-0 p-3.5 bg-gradient-to-t from-black/85 via-black/45 to-transparent text-white">
+                {item.title && <p className="text-xs font-bold truncate">{item.title}</p>}
+                {item.subtitle && (
+                  <p className="text-[11px] text-white/80 truncate">{item.subtitle}</p>
+                )}
+              </div>
+            )}
+          </div>
+        ))}
       </div>
     </div>
   );
